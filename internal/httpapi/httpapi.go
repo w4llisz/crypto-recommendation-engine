@@ -62,7 +62,7 @@ func New(engine *ranking.Engine) http.Handler {
 			limit = *req.Limit
 		}
 		if limit < 1 || limit > 50 {
-			fail(w, http.StatusBadRequest, "limit_out_of_range")
+			fail(w, http.StatusBadRequest, "limit_must_be_between_1_and_50")
 			return
 		}
 		if len(req.Interests) > 20 {
