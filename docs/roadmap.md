@@ -1,0 +1,17 @@
+# Engineering roadmap
+
+Each milestone must be demonstrable with automated tests and documented limitations. This is a proposed roadmap, not a claim that future features already exist.
+
+| Milestone | Scope | Acceptance criteria |
+|---|---|---|
+| M0 — Ranking MVP | Synthetic catalog, ranking, HTTP API | Deterministic ordering, cold start, strict request validation, race tests and local smoke test |
+| M1 — Persistence | PostgreSQL catalog and event storage, migrations | Repeatable migrations; integration tests; event idempotency; pagination |
+| M2 — Frontend | React + TypeScript personalized content feed | Interest selection, loading/error states, keyboard navigation, typed API client and component tests |
+| M3 — Caching and retrieval | Redis cache, candidate retrieval abstraction | Measured hit rate; bounded TTL; timeouts; safe fallback on cache failure |
+| M4 — Experiments | Stable experiment assignment and synthetic impression/click events | Reproducible buckets; deduplicated events; CTR denominators documented; offline replay |
+| M5 — Reliability | Structured logs, metrics, tracing, load and failure tests | Reproducible benchmark with environment and percentiles; documented error/latency targets; graceful degradation |
+| M6 — Delivery | Containers, local Kubernetes, CI/CD; optional AWS/Terraform | Reproducible manifests; readiness probes; secrets excluded; resource limits; teardown instructions |
+
+## Next task: M1
+
+Introduce catalog and event repository interfaces, PostgreSQL migrations and integration tests. Retain a deterministic synthetic fixture path for development. Do not store real user behavior or personally identifying data.
