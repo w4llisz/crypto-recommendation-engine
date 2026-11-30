@@ -1,0 +1,84 @@
+# Crypto Recommendation Engine
+
+An explainable content recommendation service for a fictional digital-asset learning platform. The project explores candidate retrieval, ranking, and online experimentation, with an emphasis on reliability and operability.
+
+**Status:** early MVP. No exchange integration, live trading, price prediction, user accounts, or investment advice. The catalog and its popularity/freshness values are synthetic. This is an independent project, not affiliated with any exchange.
+
+## Quick start
+
+Requires Go 1.23 or newer (use a currently supported Go release for deployment). The MVP has no external Go dependencies.
+
+```sh
+go run ./cmd/api
+```
+
+The server binds to `127.0.0.1:8080` by default. Set `HTTP_ADDR` to override it. Do not expose the prototype to the internet: authentication, rate limiting and persistent storage are not implemented.
+
+```sh
+curl http://127.0.0.1:8080/healthz
+curl -s http://127.0.0.1:8080/v1/recommendations \
+  -H 'Content-Type: application/json' \
+  -d '{"interests":["bitcoin"],"limit":2}'
+```
+
+Example first result (synthetic data):
+
+```json
+{
+  "id": "btc-basics",
+  "title": "Bitcoin: how transactions work",
+  "score": 91.5,
+  "breakdown": {"interest": 60, "popularity": 22.5, "freshness": 9}
+}
+```
+
+## API contract
+
+- `GET /healthz`: liveness check.
+- `POST /v1/recommendations`: JSON object with optional `interests` (up to 20 tags, each at most 64 characters after trimming) and `limit` (1–50, default 10). The response includes `strategy` and `items`. Empty interests invoke cold-start ranking. The catalog currently contains four items.
+- Scores are relevance points between 0 and 100, not confidence probabilities. Equal scores are ordered by item ID.
+- Invalid JSON and input constraints return 400; request bodies exceeding 16 KiB return 413; unsupported media types return 415. Go's HTTP router handles other paths and methods.
+
+## Ranking design
+
+```text
+Request -> validation -> in-memory catalog -> score -> sort -> top N -> JSON
+```
+
+For normalized, deduplicated interest tags:
+
+```text
+interest = matching distinct tags / distinct requested tags
+score = 60 * interest + 25 * popularity + 15 * freshness
+```
+
+For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and freshness are bounded inputs in [0, 1], not market data. Components are rounded to two decimals before summation. The catalog is copied at initialization and immutable thereafter, allowing concurrent requests without shared mutable ranking state.
+
+The implementation scans all candidates and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. Future work will consider indexed retrieval and bounded top-K ranking after measurement.
+
+## Verification
+
+```sh
+gofmt -l .
+go vet ./...
+go test -race -cover ./...
+go build ./cmd/api
+```
+
+CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental milestones and acceptance criteria.
+
+## Layout
+
+```text
+cmd/api/           HTTP server, timeouts and graceful shutdown
+internal/ranking/  deterministic ranking, fixtures and tests
+internal/httpapi/  API handlers, request validation and contract tests
+.github/workflows/ CI definition
+```
+
+## Design decisions
+
+- Start as a small standard-library Go service, not a distributed system. Add dependencies only when a feature requires them.
+- Prefer deterministic, inspectable scoring before introducing machine learning.
+- Keep real user data and credentials out of the demo.
+- Establish correctness and measurable baselines before optimizing or deploying.
