@@ -19,3 +19,25 @@ jobs:
       - run: go vet ./...
       - run: go test -race -cover ./...
       - run: go build ./cmd/api
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: recommendation
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: recommendation
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U recommendation -d recommendation"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify catalog migration
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          bash tests/postgres/catalog_migration_test.sh \
+            docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation

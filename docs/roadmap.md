@@ -14,4 +14,6 @@ Each milestone must be demonstrable with automated tests and documented limitati
 
 ## Next task: M1
 
-Introduce catalog and event repository interfaces, PostgreSQL migrations and integration tests. Retain a deterministic synthetic fixture path for development. Do not store real user behavior or personally identifying data.
+- Catalog schema: versioned PostgreSQL migration and disposable-database integration checks added; runtime still uses the in-memory catalog.
+- Next: introduce the catalog repository interface and PostgreSQL adapter, with integration tests and deterministic synthetic fixtures.
+- Then: add event storage, idempotency and pagination. Do not store real user behavior or personally identifying data.

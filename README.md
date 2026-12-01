@@ -56,6 +56,26 @@ For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and fre
 
 The implementation scans all candidates and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. Future work will consider indexed retrieval and bounded top-K ranking after measurement.
 
+## PostgreSQL schema (M1, in progress)
+
+The first versioned migration defines the catalog schema. The API still uses the in-memory demo catalog; no runtime database connection is required yet. PostgreSQL 16 is used in CI.
+
+Apply the migration to a dedicated development database using `psql` (configure `DATABASE_URL` locally; never commit credentials):
+
+```sh
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0001_catalog.sql
+```
+
+The migration records its version in `public.recommendation_schema_migrations` and holds a transaction-scoped advisory lock. Reapplying it is a no-op after the first successful commit. Versioned migrations are forward-only: never edit a migration that has already been applied. Future migrations must use the same lock key and their own version. The ledger is not a schema drift detector.
+
+To run the migration integration checks, use a **fresh disposable database** (the test commits a synthetic sentinel row):
+
+```sh
+bash tests/postgres/catalog_migration_test.sh psql "$DATABASE_URL"
+```
+
+The checks cover repeated application, data preservation, uniqueness, score bounds and non-null tags. CI uses a disposable PostgreSQL service container. The Go catalog adapter and event storage remain future work.
+
 ## Verification
 
 ```sh
