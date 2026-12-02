@@ -74,7 +74,25 @@ To run the migration integration checks, use a **fresh disposable database** (th
 bash tests/postgres/catalog_migration_test.sh psql "$DATABASE_URL"
 ```
 
-The checks cover repeated application, data preservation, uniqueness, score bounds and non-null tags. CI uses a disposable PostgreSQL service container. The Go catalog adapter and event storage remain future work.
+The checks cover repeated application, data preservation, uniqueness, score bounds and non-null tags. CI uses a disposable PostgreSQL service container.
+
+### Optional demo catalog
+
+After applying the migration, seed the four synthetic catalog items used by the in-memory Go demo:
+
+```sh
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f fixtures/catalog_demo.sql
+```
+
+Run this only in development or test databases. The seed is separate from the versioned schema migrations and never runs automatically. It inserts missing IDs in one transaction, skips conflicts on the primary key, and does not reset edited rows or delete unrelated data. Reapplying it restores missing demo IDs; use a new disposable database for a pristine fixture set. Keep the SQL values aligned with `ranking.DemoCatalog` when editing fixtures.
+
+The seed integration checks require a **disposable database with unused fixture IDs** because they insert, update and delete synthetic test rows:
+
+```sh
+bash tests/postgres/catalog_seed_test.sh psql "$DATABASE_URL"
+```
+
+Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API still reads the in-memory catalog; the Go catalog adapter and event storage remain future work.
 
 ## Verification
 

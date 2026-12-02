@@ -41,3 +41,9 @@ jobs:
         run: |
           bash tests/postgres/catalog_migration_test.sh \
             docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation
+      - name: Verify demo catalog seed
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          bash tests/postgres/catalog_seed_test.sh \
+            docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation

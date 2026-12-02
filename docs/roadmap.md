@@ -15,5 +15,6 @@ Each milestone must be demonstrable with automated tests and documented limitati
 ## Next task: M1
 
 - Catalog schema: versioned PostgreSQL migration and disposable-database integration checks added; runtime still uses the in-memory catalog.
-- Next: introduce the catalog repository interface and PostgreSQL adapter, with integration tests and deterministic synthetic fixtures.
+- Demo data: optional, repeatable SQL seed and integration checks added; existing rows are preserved and missing fixture IDs are restored.
+- Next: introduce the catalog repository interface and PostgreSQL adapter, with integration tests using the synthetic fixtures.
 - Then: add event storage, idempotency and pagination. Do not store real user behavior or personally identifying data.
