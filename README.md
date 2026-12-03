@@ -38,11 +38,13 @@ Example first result (synthetic data):
 - `POST /v1/recommendations`: JSON object with optional `interests` (up to 20 tags, each at most 64 characters after trimming) and `limit` (1–50, default 10). The response includes `strategy` and `items`. Empty interests invoke cold-start ranking. The catalog currently contains four items.
 - Scores are relevance points between 0 and 100, not confidence probabilities. Equal scores are ordered by item ID.
 - Invalid JSON and input constraints return 400; request bodies exceeding 16 KiB return 413; unsupported media types return 415. Go's HTTP router handles other paths and methods.
+- A catalog load, validation, or recommendation failure returns HTTP 503 with `{"error":"recommendations_unavailable"}` rather than exposing internal errors or silently returning an empty successful response. The recommendation context has a two-second deadline and inherits client cancellation. The deadline is cooperative, not a guarantee of preemption. `/healthz` remains a liveness check, independent of catalog availability.
 
 ## Ranking design
 
 ```text
-Request -> validation -> in-memory catalog -> score -> sort -> top N -> JSON
+Request -> validation -> recommendation service -> catalog repository
+        -> validate snapshot -> score -> sort -> top N -> JSON
 ```
 
 For normalized, deduplicated interest tags:
@@ -52,9 +54,9 @@ interest = matching distinct tags / distinct requested tags
 score = 60 * interest + 25 * popularity + 15 * freshness
 ```
 
-For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and freshness are bounded inputs in [0, 1], not market data. Components are rounded to two decimals before summation. The catalog is copied at initialization and immutable thereafter, allowing concurrent requests without shared mutable ranking state.
+For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and freshness are bounded inputs in [0, 1], not market data. Components are rounded to two decimals before summation. The memory adapter copies its inputs and returns independent snapshots (including nested tags). The recommendation service loads and validates a snapshot per request, then uses the existing immutable ranker. The consumer-owned `ranking.Catalog` interface accepts a context, so a database adapter can be introduced without coupling HTTP or scoring logic to a driver. The current implementation still uses the in-memory adapter.
 
-The implementation scans all candidates and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. Future work will consider indexed retrieval and bounded top-K ranking after measurement.
+The implementation copies and validates all candidates, scans them and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. Future work will consider indexed retrieval and bounded top-K ranking after measurement.
 
 ## PostgreSQL schema (M1, in progress)
 
@@ -92,7 +94,7 @@ The seed integration checks require a **disposable database with unused fixture 
 bash tests/postgres/catalog_seed_test.sh psql "$DATABASE_URL"
 ```
 
-Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API still reads the in-memory catalog; the Go catalog adapter and event storage remain future work.
+Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API now reads through the catalog repository interface with an in-memory adapter. A PostgreSQL runtime adapter, connection configuration and event storage remain future work. No database driver has been added yet.
 
 ## Verification
 
@@ -109,7 +111,8 @@ CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental mileston
 
 ```text
 cmd/api/           HTTP server, timeouts and graceful shutdown
-internal/ranking/  deterministic ranking, fixtures and tests
+internal/ranking/  deterministic ranking, repository contract and recommendation service
+internal/catalog/  in-memory repository adapter and snapshot tests
 internal/httpapi/  API handlers, request validation and contract tests
 .github/workflows/ CI definition
 ```

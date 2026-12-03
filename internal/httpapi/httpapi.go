@@ -2,12 +2,14 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/w4llisz/crypto-recommendation-engine/internal/ranking"
@@ -25,7 +27,12 @@ type response struct {
 	Items    []ranking.Result `json:"items"`
 }
 
-func New(engine *ranking.Engine) http.Handler {
+// Recommender is the request-scoped ranking use case.
+type Recommender interface {
+	Recommend(context.Context, []string, int) ([]ranking.Result, error)
+}
+
+func New(engine Recommender) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -75,7 +82,14 @@ func New(engine *ranking.Engine) http.Handler {
 				return
 			}
 		}
-		writeJSON(w, http.StatusOK, response{Strategy: strategy, Items: engine.Recommend(req.Interests, limit)})
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		items, err := engine.Recommend(ctx, req.Interests, limit)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "recommendations_unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, response{Strategy: strategy, Items: items})
 	})
 	return mux
 }

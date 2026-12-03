@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/w4llisz/crypto-recommendation-engine/internal/catalog"
 	"github.com/w4llisz/crypto-recommendation-engine/internal/httpapi"
 	"github.com/w4llisz/crypto-recommendation-engine/internal/ranking"
 )
@@ -22,10 +23,7 @@ func main() {
 }
 
 func run() error {
-	engine, err := ranking.New(ranking.DemoCatalog())
-	if err != nil {
-		return err
-	}
+	engine := ranking.NewService(catalog.NewMemory(ranking.DemoCatalog()))
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

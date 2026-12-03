@@ -1,20 +1,21 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/w4llisz/crypto-recommendation-engine/internal/catalog"
 
 	"github.com/w4llisz/crypto-recommendation-engine/internal/ranking"
 )
 
 func TestAPI(t *testing.T) {
-	e, err := ranking.New(ranking.DemoCatalog())
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := New(e)
+	h := New(ranking.NewService(catalog.NewMemory(ranking.DemoCatalog())))
 	for _, tc := range []struct {
 		name, method, path, contentType, body string
 		status                                int
@@ -60,5 +61,35 @@ func TestAPI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type recommenderFunc func(context.Context, []string, int) ([]ranking.Result, error)
+
+func (f recommenderFunc) Recommend(ctx context.Context, interests []string, limit int) ([]ranking.Result, error) {
+	return f(ctx, interests, limit)
+}
+
+func TestUnavailable(t *testing.T) {
+	calls := 0
+	h := New(recommenderFunc(func(ctx context.Context, interests []string, limit int) ([]ranking.Result, error) {
+		calls++
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 2*time.Second {
+			t.Fatal("missing or excessive recommendation deadline")
+		}
+		return nil, errors.New("sensitive backend detail")
+	}))
+	r := httptest.NewRequest("POST", "/v1/recommendations", strings.NewReader(`{}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 503 || w.Body.String() != "{\"error\":\"recommendations_unavailable\"}\n" {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil))
+	if w.Code != 200 || calls != 1 {
+		t.Fatalf("health status=%d recommendation calls=%d", w.Code, calls)
 	}
 }
