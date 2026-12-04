@@ -17,5 +17,6 @@ Each milestone must be demonstrable with automated tests and documented limitati
 - Catalog schema: versioned PostgreSQL migration and disposable-database integration checks added; runtime still uses the in-memory catalog.
 - Demo data: optional, repeatable SQL seed and integration checks added; existing rows are preserved and missing fixture IDs are restored.
 - Catalog boundary: request-scoped repository interface, immutable in-memory adapter, service orchestration, context propagation and sanitized HTTP 503 handling added. Ranking behavior is unchanged; no database driver or runtime connection yet.
-- Next: implement and wire the PostgreSQL adapter with bounded connection configuration and integration tests using the synthetic fixtures.
+- PostgreSQL reader: implemented a driver-independent `database/sql` catalog adapter with context-aware queries, strict tag decoding, row cleanup and simulated-driver tests. Not yet wired into the server; live database integration remains unverified.
+- Next: select and pin a PostgreSQL driver, wire opt-in database mode with bounded connection configuration, and run integration tests using the synthetic fixtures.
 - Then: add event storage, idempotency and pagination. Do not store real user behavior or personally identifying data.

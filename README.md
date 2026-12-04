@@ -94,7 +94,9 @@ The seed integration checks require a **disposable database with unused fixture 
 bash tests/postgres/catalog_seed_test.sh psql "$DATABASE_URL"
 ```
 
-Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API now reads through the catalog repository interface with an in-memory adapter. A PostgreSQL runtime adapter, connection configuration and event storage remain future work. No database driver has been added yet.
+Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API now reads through the catalog repository interface with an in-memory adapter. A read-only PostgreSQL catalog adapter is available in `internal/catalog/postgres.go` and implements `ranking.Catalog` using a caller-owned `*sql.DB`. It issues one context-aware query against `public.catalog_items`, converts the PostgreSQL tag array to JSON text, rejects null elements and nested arrays, and returns no partial snapshot on query, scan or iteration failure. The ranker still validates item identities and score bounds. An empty catalog returns an empty snapshot. The adapter neither opens nor closes the database pool.
+
+The adapter has standard-library `database/sql` connector tests covering row decoding, cancellation and error handling. These are simulated driver tests, not PostgreSQL integration tests. No PostgreSQL driver has been added yet: runtime wiring, connection configuration, pool bounds and a live PostgreSQL adapter integration test remain required before database-backed API requests are supported. The default API still uses the in-memory catalog. Full-catalog reads are intentionally unbounded for this small demo; pagination and retrieval limits are future work.
 
 ## Verification
 
@@ -112,7 +114,7 @@ CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental mileston
 ```text
 cmd/api/           HTTP server, timeouts and graceful shutdown
 internal/ranking/  deterministic ranking, repository contract and recommendation service
-internal/catalog/  in-memory repository adapter and snapshot tests
+internal/catalog/  in-memory and PostgreSQL repository adapters and tests
 internal/httpapi/  API handlers, request validation and contract tests
 .github/workflows/ CI definition
 ```
