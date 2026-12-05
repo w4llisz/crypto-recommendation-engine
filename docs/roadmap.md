@@ -19,4 +19,5 @@ Each milestone must be demonstrable with automated tests and documented limitati
 - Catalog boundary: request-scoped repository interface, immutable in-memory adapter, service orchestration, context propagation and sanitized HTTP 503 handling added. Ranking behavior is unchanged; no database driver or runtime connection yet.
 - PostgreSQL reader: implemented a driver-independent `database/sql` catalog adapter with context-aware queries, strict tag decoding, row cleanup and simulated-driver tests. Not yet wired into the server; live database integration remains unverified.
 - Next: select and pin a PostgreSQL driver, wire opt-in database mode with bounded connection configuration, and run integration tests using the synthetic fixtures.
-- Then: add event storage, idempotency and pagination. Do not store real user behavior or personally identifying data.
+- Behavior event schema: versioned migration for synthetic impression/click events, global UUID uniqueness, catalog foreign key and receipt timestamp; disposable-database checks for repeatability and first-write-wins inserts added. The event repository, ingestion API and conflict semantics are not yet implemented.
+- Then: add event storage and ingestion with explicit idempotent retry/conflict semantics and pagination. Do not store real user behavior or personally identifying data.

@@ -98,6 +98,26 @@ Do not run the seed test after manually seeding that same database. CI runs it a
 
 The adapter has standard-library `database/sql` connector tests covering row decoding, cancellation and error handling. These are simulated driver tests, not PostgreSQL integration tests. No PostgreSQL driver has been added yet: runtime wiring, connection configuration, pool bounds and a live PostgreSQL adapter integration test remain required before database-backed API requests are supported. The default API still uses the in-memory catalog. Full-catalog reads are intentionally unbounded for this small demo; pagination and retrieval limits are future work.
 
+### Synthetic behavior event schema
+
+After applying `0001_catalog.sql`, apply the second forward-only migration:
+
+```sh
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0002_events.sql
+```
+
+`public.behavior_events` stores only synthetic impression and click events: a client-generated UUID per event (the global idempotency key), an existing catalog item ID, an allowed event type and a database receipt timestamp. No user identifiers, IP addresses, free-form payloads or trading data are stored. The foreign key prevents deleting referenced catalog items; future retention or catalog retirement policies must handle those references explicitly.
+
+The primary key prevents duplicate IDs under concurrent inserts. A future writer can use `INSERT ... ON CONFLICT (event_id) DO NOTHING` without overwriting the first event. The schema does not determine whether a reused UUID carries the same payload; a future ingestion service must distinguish identical retries from conflicting reuse. There is no event ingestion endpoint or runtime event repository yet.
+
+Run the repeatability and constraint checks only against a disposable database with unused event-test IDs; the script commits synthetic rows:
+
+```sh
+bash tests/postgres/events_migration_test.sh psql "$DATABASE_URL"
+```
+
+The test applies both migrations in order, reruns the event migration, checks preservation of the original event and timestamp, exercises first-write-wins inserts and verifies uniqueness, event type and foreign key constraints. CI runs these checks after the catalog migration and seed checks. No production database is required.
+
 ## Verification
 
 ```sh

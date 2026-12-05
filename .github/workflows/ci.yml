@@ -47,3 +47,9 @@ jobs:
         run: |
           bash tests/postgres/catalog_seed_test.sh \
             docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation
+      - name: Verify behavior event migration
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          bash tests/postgres/events_migration_test.sh \
+            docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation
