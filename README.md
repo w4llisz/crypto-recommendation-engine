@@ -108,7 +108,7 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0002_events.sql
 
 `public.behavior_events` stores only synthetic impression and click events: a client-generated UUID per event (the global idempotency key), an existing catalog item ID, an allowed event type and a database receipt timestamp. No user identifiers, IP addresses, free-form payloads or trading data are stored. The foreign key prevents deleting referenced catalog items; future retention or catalog retirement policies must handle those references explicitly.
 
-The primary key prevents duplicate IDs under concurrent inserts. A future writer can use `INSERT ... ON CONFLICT (event_id) DO NOTHING` without overwriting the first event. The schema does not determine whether a reused UUID carries the same payload; a future ingestion service must distinguish identical retries from conflicting reuse. There is no event ingestion endpoint or runtime event repository yet.
+The primary key prevents duplicate IDs under concurrent inserts. The driver-independent writer in `internal/events/postgres.go` uses a caller-owned `*sql.DB`, a READ COMMITTED transaction and `INSERT ... ON CONFLICT (event_id) DO NOTHING`. It returns `Created` for the first committed write, `Duplicate` for an identical retry and `ErrConflict` for a reused ID with a different item or event type. A separate SELECT after a conflicting insert uses a fresh READ COMMITTED snapshot; `FOR SHARE` protects the existing row while comparing it. No event or receipt timestamp is overwritten. The writer accepts canonical lowercase UUID text, nonempty trimmed UTF-8 item IDs without NUL, and the two allowed event types. Database errors, including foreign key violations and uncertain commit outcomes, are returned to the caller; after an ambiguous commit, retry with the same event ID and payload. This design assumes events are not concurrently retired by a separate maintenance process; a missing conflicting row is treated as an error, not a successful duplicate. The scripted database/sql driver tests check SQL parameters, transaction lifecycle, validation and retry/conflict outcomes, but do not prove PostgreSQL concurrency behavior. No database driver or HTTP ingestion endpoint is wired into the server yet; live adapter and concurrent retry tests remain necessary.
 
 Run the repeatability and constraint checks only against a disposable database with unused event-test IDs; the script commits synthetic rows:
 
@@ -135,6 +135,7 @@ CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental mileston
 cmd/api/           HTTP server, timeouts and graceful shutdown
 internal/ranking/  deterministic ranking, repository contract and recommendation service
 internal/catalog/  in-memory and PostgreSQL repository adapters and tests
+internal/events/   synthetic event writer and idempotency tests
 internal/httpapi/  API handlers, request validation and contract tests
 .github/workflows/ CI definition
 ```
