@@ -40,6 +40,26 @@ Example first result (synthetic data):
 - Invalid JSON and input constraints return 400; request bodies exceeding 16 KiB return 413; unsupported media types return 415. Go's HTTP router handles other paths and methods.
 - A catalog load, validation, or recommendation failure returns HTTP 503 with `{"error":"recommendations_unavailable"}` rather than exposing internal errors or silently returning an empty successful response. The recommendation context has a two-second deadline and inherits client cancellation. The deadline is cooperative, not a guarantee of preemption. `/healthz` remains a liveness check, independent of catalog availability.
 
+### Optional synthetic event ingestion
+
+The default server does not register the event endpoint. To exercise the ingestion contract locally, start the server with:
+
+```sh
+SYNTHETIC_EVENTS=1 go run ./cmd/api
+```
+
+Then send a fictional impression or click (generate a fresh UUID for each distinct synthetic event):
+
+```sh
+curl -i http://127.0.0.1:8080/v1/events -H 'Content-Type: application/json' -d '{"event_id":"00000000-0000-4000-8000-000000000001","item_id":"btc-basics","event_type":"click"}'
+```
+
+- `POST /v1/events` accepts a single JSON object with only `event_id` (canonical lowercase UUID), `item_id` (a demo catalog ID) and `event_type` (`impression` or `click`).
+- First acceptance returns 201 with `{"status":"created"}`; an identical retry returns 200 with `{"status":"duplicate"}`; a reused ID with different valid payload returns 409 with `{"error":"event_id_conflict"}`. Never generate a new ID when retrying the same event.
+- Invalid events or JSON return 400, bodies over 4 KiB return 413, unsupported media types return 415, and storage failures return sanitized 503 errors. The recorder receives a cooperative two-second context deadline and client cancellation.
+- This opt-in adapter is in memory only, limited to 10,000 distinct event IDs per process. It never evicts existing IDs to make room; when full it rejects new events with 503 while still recognizing retries. Restarting the process loses all events and idempotency history. Multiple server instances do not share state. No timestamps or real user data are collected.
+- The HTTP layer uses the `EventRecorder` interface so the PostgreSQL writer can be wired in later. Live database connectivity, unknown-item error mapping, retention, and multi-instance idempotency remain future work. The endpoint does not affect recommendation scores. Do not expose this unauthenticated demo or send real behavior.
+
 ## Ranking design
 
 ```text
@@ -108,7 +128,7 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0002_events.sql
 
 `public.behavior_events` stores only synthetic impression and click events: a client-generated UUID per event (the global idempotency key), an existing catalog item ID, an allowed event type and a database receipt timestamp. No user identifiers, IP addresses, free-form payloads or trading data are stored. The foreign key prevents deleting referenced catalog items; future retention or catalog retirement policies must handle those references explicitly.
 
-The primary key prevents duplicate IDs under concurrent inserts. The driver-independent writer in `internal/events/postgres.go` uses a caller-owned `*sql.DB`, a READ COMMITTED transaction and `INSERT ... ON CONFLICT (event_id) DO NOTHING`. It returns `Created` for the first committed write, `Duplicate` for an identical retry and `ErrConflict` for a reused ID with a different item or event type. A separate SELECT after a conflicting insert uses a fresh READ COMMITTED snapshot; `FOR SHARE` protects the existing row while comparing it. No event or receipt timestamp is overwritten. The writer accepts canonical lowercase UUID text, nonempty trimmed UTF-8 item IDs without NUL, and the two allowed event types. Database errors, including foreign key violations and uncertain commit outcomes, are returned to the caller; after an ambiguous commit, retry with the same event ID and payload. This design assumes events are not concurrently retired by a separate maintenance process; a missing conflicting row is treated as an error, not a successful duplicate. The scripted database/sql driver tests check SQL parameters, transaction lifecycle, validation and retry/conflict outcomes, but do not prove PostgreSQL concurrency behavior. No database driver or HTTP ingestion endpoint is wired into the server yet; live adapter and concurrent retry tests remain necessary.
+The primary key prevents duplicate IDs under concurrent inserts. The driver-independent writer in `internal/events/postgres.go` uses a caller-owned `*sql.DB`, a READ COMMITTED transaction and `INSERT ... ON CONFLICT (event_id) DO NOTHING`. It returns `Created` for the first committed write, `Duplicate` for an identical retry and `ErrConflict` for a reused ID with a different item or event type. A separate SELECT after a conflicting insert uses a fresh READ COMMITTED snapshot; `FOR SHARE` protects the existing row while comparing it. No event or receipt timestamp is overwritten. The writer accepts canonical lowercase UUID text, nonempty trimmed UTF-8 item IDs without NUL, and the two allowed event types. Database errors, including foreign key violations and uncertain commit outcomes, are returned to the caller; after an ambiguous commit, retry with the same event ID and payload. This design assumes events are not concurrently retired by a separate maintenance process; a missing conflicting row is treated as an error, not a successful duplicate. The scripted database/sql driver tests check SQL parameters, transaction lifecycle, validation and retry/conflict outcomes, but do not prove PostgreSQL concurrency behavior. The PostgreSQL adapter is not wired into the server yet; live adapter and concurrent PostgreSQL retry tests remain necessary.
 
 Run the repeatability and constraint checks only against a disposable database with unused event-test IDs; the script commits synthetic rows:
 

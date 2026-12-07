@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/w4llisz/crypto-recommendation-engine/internal/catalog"
+	"github.com/w4llisz/crypto-recommendation-engine/internal/events"
 	"github.com/w4llisz/crypto-recommendation-engine/internal/httpapi"
 	"github.com/w4llisz/crypto-recommendation-engine/internal/ranking"
 )
@@ -23,13 +24,26 @@ func main() {
 }
 
 func run() error {
-	engine := ranking.NewService(catalog.NewMemory(ranking.DemoCatalog()))
+	items := ranking.DemoCatalog()
+	engine := ranking.NewService(catalog.NewMemory(items))
+	var recorder httpapi.EventRecorder
+	if os.Getenv("SYNTHETIC_EVENTS") == "1" {
+		ids := make([]string, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		store, err := events.NewMemory(ids, 10000)
+		if err != nil {
+			return err
+		}
+		recorder = store
+	}
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
 	srv := &http.Server{
-		Addr: addr, Handler: httpapi.New(engine),
+		Addr: addr, Handler: httpapi.NewWithEvents(engine, recorder),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 16 << 10,

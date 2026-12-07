@@ -33,7 +33,15 @@ type Recommender interface {
 }
 
 func New(engine Recommender) http.Handler {
+	return NewWithEvents(engine, nil)
+}
+
+// NewWithEvents registers ingestion only when a recorder is supplied.
+func NewWithEvents(engine Recommender, recorder EventRecorder) http.Handler {
 	mux := http.NewServeMux()
+	if recorder != nil {
+		mux.HandleFunc("POST /v1/events", ingestEvent(recorder))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
