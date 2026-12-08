@@ -138,6 +138,18 @@ bash tests/postgres/events_migration_test.sh psql "$DATABASE_URL"
 
 The test applies both migrations in order, reruns the event migration, checks preservation of the original event and timestamp, exercises first-write-wins inserts and verifies uniqueness, event type and foreign key constraints. CI runs these checks after the catalog migration and seed checks. No production database is required.
 
+### Concurrent event SQL checks
+
+Run against a disposable PostgreSQL 16 database with unused concurrency-test IDs (the script commits a synthetic item and event):
+
+```sh
+bash tests/postgres/events_concurrency_test.sh psql "$DATABASE_URL"
+```
+
+Three independent sessions exercise the SQL transaction pattern under actual lock contention. The first transaction holds an uncommitted event; two other sessions attempt an identical retry and a conflicting payload. The first transaction waits until both inserts are observed waiting on locks, then commits. The test checks the duplicate and conflict outcomes, exactly one stored event, and preservation of the original receipt timestamp. The sessions must use the same database role and have normal access to their own activity in `pg_stat_activity` (activity tracking must be enabled). Bounded waits fail the check rather than silently skipping contention.
+
+This is a database-level integration check of the SQL protocol, not a test of the Go driver, connection pool, or HTTP adapter. It runs in the existing disposable PostgreSQL CI job; live Go repository integration and database-backed API mode are still outstanding.
+
 ## Verification
 
 ```sh

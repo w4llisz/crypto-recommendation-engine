@@ -53,3 +53,10 @@ jobs:
         run: |
           bash tests/postgres/events_migration_test.sh \
             docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation
+      - name: Verify concurrent event SQL protocol
+        timeout-minutes: 2
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          bash tests/postgres/events_concurrency_test.sh \
+            docker exec -i "$POSTGRES_CONTAINER" psql -U recommendation -d recommendation
