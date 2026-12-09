@@ -6,7 +6,7 @@ An explainable content recommendation service for a fictional digital-asset lear
 
 ## Quick start
 
-Requires Go 1.23 or newer (use a currently supported Go release for deployment). The MVP has no external Go dependencies.
+Requires Go 1.23 or newer (use a currently supported Go release for deployment). The default API uses only the Go standard library. Opt-in PostgreSQL integration tests use a pinned Go driver.
 
 ```sh
 go run ./cmd/api
@@ -116,7 +116,7 @@ bash tests/postgres/catalog_seed_test.sh psql "$DATABASE_URL"
 
 Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API now reads through the catalog repository interface with an in-memory adapter. A read-only PostgreSQL catalog adapter is available in `internal/catalog/postgres.go` and implements `ranking.Catalog` using a caller-owned `*sql.DB`. It issues one context-aware query against `public.catalog_items`, converts the PostgreSQL tag array to JSON text, rejects null elements and nested arrays, and returns no partial snapshot on query, scan or iteration failure. The ranker still validates item identities and score bounds. An empty catalog returns an empty snapshot. The adapter neither opens nor closes the database pool.
 
-The adapter has standard-library `database/sql` connector tests covering row decoding, cancellation and error handling. These are simulated driver tests, not PostgreSQL integration tests. No PostgreSQL driver has been added yet: runtime wiring, connection configuration, pool bounds and a live PostgreSQL adapter integration test remain required before database-backed API requests are supported. The default API still uses the in-memory catalog. Full-catalog reads are intentionally unbounded for this small demo; pagination and retrieval limits are future work.
+The adapter has standard-library `database/sql` connector tests covering row decoding, cancellation and error handling. These are simulated driver tests, not PostgreSQL integration tests. A pinned PostgreSQL driver is used by the opt-in repository integration tests described below; runtime wiring, connection configuration and runtime pool bounds remain required before database-backed API requests are supported. The default API still uses the in-memory catalog. Full-catalog reads are intentionally unbounded for this small demo; pagination and retrieval limits are future work.
 
 ### Synthetic behavior event schema
 
@@ -149,6 +149,16 @@ bash tests/postgres/events_concurrency_test.sh psql "$DATABASE_URL"
 Three independent sessions exercise the SQL transaction pattern under actual lock contention. The first transaction holds an uncommitted event; two other sessions attempt an identical retry and a conflicting payload. The first transaction waits until both inserts are observed waiting on locks, then commits. The test checks the duplicate and conflict outcomes, exactly one stored event, and preservation of the original receipt timestamp. The sessions must use the same database role and have normal access to their own activity in `pg_stat_activity` (activity tracking must be enabled). Bounded waits fail the check rather than silently skipping contention.
 
 This is a database-level integration check of the SQL protocol, not a test of the Go driver, connection pool, or HTTP adapter. It runs in the existing disposable PostgreSQL CI job; live Go repository integration and database-backed API mode are still outstanding.
+
+### Go repository integration checks
+
+The `postgres_integration` build tag enables a driver-backed test of both Go repositories using `github.com/lib/pq` v1.12.3. Run only against an already migrated, disposable PostgreSQL 16 database with unused `go-repository-test-*` IDs (the test commits synthetic rows). Set `POSTGRES_TEST_DATABASE_URL` locally; never commit connection credentials. Missing configuration fails the tagged test rather than silently skipping it.
+
+```sh
+go test -mod=readonly -race -tags=postgres_integration -count=1 -timeout=60s ./tests/postgres
+```
+
+The test uses a four-connection pool, checks catalog decoding, submits 12 identical concurrent events, asserts exactly one creation and 11 duplicates, checks a retry through a new repository instance, rejects a conflicting payload, verifies the stored timestamp is unchanged, and checks foreign key failure and rollback using SQLSTATE 23503. These are correctness assertions, not a throughput benchmark or proof of observed lock contention (the separate SQL protocol test checks that). CI runs the tagged test after the SQL migration and concurrency checks against its disposable service. The default server remains in memory; driver-backed HTTP startup and error mapping remain future work.
 
 ## Verification
 
