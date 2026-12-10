@@ -6,13 +6,13 @@ An explainable content recommendation service for a fictional digital-asset lear
 
 ## Quick start
 
-Requires Go 1.23 or newer (use a currently supported Go release for deployment). The default API uses only the Go standard library. Opt-in PostgreSQL integration tests use a pinned Go driver.
+Requires Go 1.23 or newer (use a currently supported Go release for deployment). The API uses a pinned PostgreSQL driver; the default in-memory mode does not require a database.
 
 ```sh
 go run ./cmd/api
 ```
 
-The server binds to `127.0.0.1:8080` by default. Set `HTTP_ADDR` to override it. Do not expose the prototype to the internet: authentication, rate limiting and persistent storage are not implemented.
+The server binds to `127.0.0.1:8080` by default. Set `HTTP_ADDR` to override it. Do not expose the prototype to the internet: authentication and rate limiting are not implemented.
 
 ```sh
 curl http://127.0.0.1:8080/healthz
@@ -57,8 +57,8 @@ curl -i http://127.0.0.1:8080/v1/events -H 'Content-Type: application/json' -d '
 - `POST /v1/events` accepts a single JSON object with only `event_id` (canonical lowercase UUID), `item_id` (a demo catalog ID) and `event_type` (`impression` or `click`).
 - First acceptance returns 201 with `{"status":"created"}`; an identical retry returns 200 with `{"status":"duplicate"}`; a reused ID with different valid payload returns 409 with `{"error":"event_id_conflict"}`. Never generate a new ID when retrying the same event.
 - Invalid events or JSON return 400, bodies over 4 KiB return 413, unsupported media types return 415, and storage failures return sanitized 503 errors. The recorder receives a cooperative two-second context deadline and client cancellation.
-- This opt-in adapter is in memory only, limited to 10,000 distinct event IDs per process. It never evicts existing IDs to make room; when full it rejects new events with 503 while still recognizing retries. Restarting the process loses all events and idempotency history. Multiple server instances do not share state. No timestamps or real user data are collected.
-- The HTTP layer uses the `EventRecorder` interface so the PostgreSQL writer can be wired in later. Live database connectivity, unknown-item error mapping, retention, and multi-instance idempotency remain future work. The endpoint does not affect recommendation scores. Do not expose this unauthenticated demo or send real behavior.
+- In the default storage mode, the opt-in adapter is in memory only, limited to 10,000 distinct event IDs per process. It never evicts existing IDs to make room; when full it rejects new events with 503 while still recognizing retries. Restarting the process loses all events and idempotency history. Multiple server instances do not share state. No timestamps or real user data are collected.
+- The HTTP layer uses the `EventRecorder` interface for both storage modes. PostgreSQL mode persists events and shares idempotency across processes using the same database; retention and rate limiting are future work. The endpoint does not affect recommendation scores. Do not expose this unauthenticated demo or send real behavior.
 
 ## Ranking design
 
@@ -74,13 +74,13 @@ interest = matching distinct tags / distinct requested tags
 score = 60 * interest + 25 * popularity + 15 * freshness
 ```
 
-For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and freshness are bounded inputs in [0, 1], not market data. Components are rounded to two decimals before summation. The memory adapter copies its inputs and returns independent snapshots (including nested tags). The recommendation service loads and validates a snapshot per request, then uses the existing immutable ranker. The consumer-owned `ranking.Catalog` interface accepts a context, so a database adapter can be introduced without coupling HTTP or scoring logic to a driver. The current implementation still uses the in-memory adapter.
+For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and freshness are bounded inputs in [0, 1], not market data. Components are rounded to two decimals before summation. The memory adapter copies its inputs and returns independent snapshots (including nested tags). The recommendation service loads and validates a snapshot per request, then uses the existing immutable ranker. The consumer-owned `ranking.Catalog` interface accepts a context, so a database adapter can be introduced without coupling HTTP or scoring logic to a driver. The default mode uses the in-memory adapter; PostgreSQL mode uses the same ranking service with a database-backed catalog.
 
 The implementation copies and validates all candidates, scans them and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. Future work will consider indexed retrieval and bounded top-K ranking after measurement.
 
 ## PostgreSQL schema (M1, in progress)
 
-The first versioned migration defines the catalog schema. The API still uses the in-memory demo catalog; no runtime database connection is required yet. PostgreSQL 16 is used in CI.
+The first versioned migration defines the catalog schema. The API defaults to the in-memory demo catalog; PostgreSQL mode is opt-in. PostgreSQL 16 is used in CI.
 
 Apply the migration to a dedicated development database using `psql` (configure `DATABASE_URL` locally; never commit credentials):
 
@@ -116,7 +116,7 @@ bash tests/postgres/catalog_seed_test.sh psql "$DATABASE_URL"
 
 Do not run the seed test after manually seeding that same database. CI runs it after the migration checks, using the same disposable service. It verifies fixture values, repeatability, preservation of edited and unrelated rows, and restoration of missing fixtures. The API now reads through the catalog repository interface with an in-memory adapter. A read-only PostgreSQL catalog adapter is available in `internal/catalog/postgres.go` and implements `ranking.Catalog` using a caller-owned `*sql.DB`. It issues one context-aware query against `public.catalog_items`, converts the PostgreSQL tag array to JSON text, rejects null elements and nested arrays, and returns no partial snapshot on query, scan or iteration failure. The ranker still validates item identities and score bounds. An empty catalog returns an empty snapshot. The adapter neither opens nor closes the database pool.
 
-The adapter has standard-library `database/sql` connector tests covering row decoding, cancellation and error handling. These are simulated driver tests, not PostgreSQL integration tests. A pinned PostgreSQL driver is used by the opt-in repository integration tests described below; runtime wiring, connection configuration and runtime pool bounds remain required before database-backed API requests are supported. The default API still uses the in-memory catalog. Full-catalog reads are intentionally unbounded for this small demo; pagination and retrieval limits are future work.
+The adapter has standard-library `database/sql` connector tests covering row decoding, cancellation and error handling. These are simulated driver tests, not PostgreSQL integration tests. The pinned PostgreSQL driver is used by the runtime and opt-in repository integration tests. The default API still uses the in-memory catalog. Full-catalog reads are intentionally unbounded for this small demo; pagination and retrieval limits are future work.
 
 ### Synthetic behavior event schema
 
@@ -128,7 +128,7 @@ psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/0002_events.sql
 
 `public.behavior_events` stores only synthetic impression and click events: a client-generated UUID per event (the global idempotency key), an existing catalog item ID, an allowed event type and a database receipt timestamp. No user identifiers, IP addresses, free-form payloads or trading data are stored. The foreign key prevents deleting referenced catalog items; future retention or catalog retirement policies must handle those references explicitly.
 
-The primary key prevents duplicate IDs under concurrent inserts. The driver-independent writer in `internal/events/postgres.go` uses a caller-owned `*sql.DB`, a READ COMMITTED transaction and `INSERT ... ON CONFLICT (event_id) DO NOTHING`. It returns `Created` for the first committed write, `Duplicate` for an identical retry and `ErrConflict` for a reused ID with a different item or event type. A separate SELECT after a conflicting insert uses a fresh READ COMMITTED snapshot; `FOR SHARE` protects the existing row while comparing it. No event or receipt timestamp is overwritten. The writer accepts canonical lowercase UUID text, nonempty trimmed UTF-8 item IDs without NUL, and the two allowed event types. Database errors, including foreign key violations and uncertain commit outcomes, are returned to the caller; after an ambiguous commit, retry with the same event ID and payload. This design assumes events are not concurrently retired by a separate maintenance process; a missing conflicting row is treated as an error, not a successful duplicate. The scripted database/sql driver tests check SQL parameters, transaction lifecycle, validation and retry/conflict outcomes, but do not prove PostgreSQL concurrency behavior. The PostgreSQL adapter is not wired into the server yet; live adapter and concurrent PostgreSQL retry tests remain necessary.
+The primary key prevents duplicate IDs under concurrent inserts. The driver-independent writer in `internal/events/postgres.go` uses a caller-owned `*sql.DB`, a READ COMMITTED transaction and `INSERT ... ON CONFLICT (event_id) DO NOTHING`. It returns `Created` for the first committed write, `Duplicate` for an identical retry and `ErrConflict` for a reused ID with a different item or event type. A separate SELECT after a conflicting insert uses a fresh READ COMMITTED snapshot; `FOR SHARE` protects the existing row while comparing it. No event or receipt timestamp is overwritten. The writer accepts canonical lowercase UUID text, nonempty trimmed UTF-8 item IDs without NUL, and the two allowed event types. Database errors, including foreign key violations and uncertain commit outcomes, are returned to the caller; after an ambiguous commit, retry with the same event ID and payload. This design assumes events are not concurrently retired by a separate maintenance process; a missing conflicting row is treated as an error, not a successful duplicate. The scripted database/sql driver tests check SQL parameters, transaction lifecycle, validation and retry/conflict outcomes, but do not prove PostgreSQL concurrency behavior. The PostgreSQL adapter is wired into the opt-in database mode; the repository integration tests exercise concurrent PostgreSQL retries.
 
 Run the repeatability and constraint checks only against a disposable database with unused event-test IDs; the script commits synthetic rows:
 
@@ -148,7 +148,7 @@ bash tests/postgres/events_concurrency_test.sh psql "$DATABASE_URL"
 
 Three independent sessions exercise the SQL transaction pattern under actual lock contention. The first transaction holds an uncommitted event; two other sessions attempt an identical retry and a conflicting payload. The first transaction waits until both inserts are observed waiting on locks, then commits. The test checks the duplicate and conflict outcomes, exactly one stored event, and preservation of the original receipt timestamp. The sessions must use the same database role and have normal access to their own activity in `pg_stat_activity` (activity tracking must be enabled). Bounded waits fail the check rather than silently skipping contention.
 
-This is a database-level integration check of the SQL protocol, not a test of the Go driver, connection pool, or HTTP adapter. It runs in the existing disposable PostgreSQL CI job; live Go repository integration and database-backed API mode are still outstanding.
+This is a database-level integration check of the SQL protocol, not a test of the Go driver, connection pool, or HTTP adapter. It runs in the existing disposable PostgreSQL CI job alongside the Go repository and HTTP storage integration checks.
 
 ### Go repository integration checks
 
@@ -158,7 +158,26 @@ The `postgres_integration` build tag enables a driver-backed test of both Go rep
 go test -mod=readonly -race -tags=postgres_integration -count=1 -timeout=60s ./tests/postgres
 ```
 
-The test uses a four-connection pool, checks catalog decoding, submits 12 identical concurrent events, asserts exactly one creation and 11 duplicates, checks a retry through a new repository instance, rejects a conflicting payload, verifies the stored timestamp is unchanged, and checks foreign key failure and rollback using SQLSTATE 23503. These are correctness assertions, not a throughput benchmark or proof of observed lock contention (the separate SQL protocol test checks that). CI runs the tagged test after the SQL migration and concurrency checks against its disposable service. The default server remains in memory; driver-backed HTTP startup and error mapping remain future work.
+The test uses a four-connection pool, checks catalog decoding, submits 12 identical concurrent events, asserts exactly one creation and 11 duplicates, checks a retry through a new repository instance, rejects a conflicting payload, verifies the stored timestamp is unchanged, and checks foreign key failure and rollback using SQLSTATE 23503. These are correctness assertions, not a throughput benchmark or proof of observed lock contention (the separate SQL protocol test checks that). CI runs the tagged test after the SQL migration and concurrency checks against its disposable service. The default server remains in memory; the opt-in PostgreSQL mode uses the same repositories.
+
+### Opt-in PostgreSQL API storage
+
+Use a dedicated local development database containing only synthetic data. Apply both migrations and the optional demo seed first. Set `DATABASE_URL` in your local environment (use a bounded driver `connect_timeout=5` and the appropriate TLS configuration; disable TLS only for isolated local tests). Never commit credentials.
+
+```sh
+STORAGE_MODE=postgres SYNTHETIC_EVENTS=1 go run ./cmd/api
+```
+
+- `STORAGE_MODE` accepts `memory` (the default, including when unset) or `postgres`. Only the latter uses `DATABASE_URL`. An invalid mode, missing or invalid database configuration, or failed startup ping stops startup; there is no silent memory fallback.
+- A single caller-owned pool serves both repositories, with eight maximum open connections, four idle connections, five minutes maximum idle time, and a 30-minute connection lifetime. These are conservative demo defaults, not measured production tuning. A five-second startup ping context and the existing two-second request contexts are cooperative deadlines. The pool closes after HTTP shutdown.
+- Migrations and seed data are not applied automatically. The startup ping checks connectivity, not schema readiness; `/healthz` remains a liveness check. A missing schema or database outage returns sanitized HTTP 503 responses from the affected endpoint.
+- Event ingestion still requires `SYNTHETIC_EVENTS=1`. A missing catalog item returns HTTP 400; a reused ID with a different payload returns 409. Retry the same event ID after uncertain outcomes. Other database errors remain sanitized 503 responses. There is no database event retention or capacity limit yet; use only a disposable database and synthetic events.
+
+The HTTP integration test constructs the same runtime handlers against a migrated disposable PostgreSQL database. It checks database-only recommendations, event persistence across independent pool lifetimes, duplicate and conflict responses, unknown-item error mapping and storage-unavailable responses after pool closure. It does not test the actual listening socket or process signals. Run it with unused `go-http-storage-test-*` IDs and event UUIDs ending in 0301 and 0302, using the same test database configuration as the repository checks.
+
+```sh
+go test -mod=readonly -race -tags=postgres_integration -count=1 -timeout=60s ./cmd/api
+```
 
 ## Verification
 
@@ -184,7 +203,7 @@ internal/httpapi/  API handlers, request validation and contract tests
 
 ## Design decisions
 
-- Start as a small standard-library Go service, not a distributed system. Add dependencies only when a feature requires them.
+- Start as a small modular Go service, not a distributed system. Add dependencies only when a feature requires them.
 - Prefer deterministic, inspectable scoring before introducing machine learning.
 - Keep real user data and credentials out of the demo.
 - Establish correctness and measurable baselines before optimizing or deploying.
