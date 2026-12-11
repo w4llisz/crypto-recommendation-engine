@@ -18,8 +18,14 @@ type Postgres struct {
 
 var _ ranking.Catalog = (*Postgres)(nil)
 
+// Bound the demo snapshot without silently excluding candidates from ranking.
+const maxCatalogItems = 1000
+
+// ErrCatalogTooLarge indicates that a complete snapshot exceeds the supported size.
+var ErrCatalogTooLarge = errors.New("catalog exceeds snapshot item limit")
+
 const catalogQuery = `SELECT id, title, array_to_json(tags)::text, popularity, freshness
-FROM public.catalog_items ORDER BY id`
+FROM public.catalog_items ORDER BY id LIMIT $1`
 
 func NewPostgres(db *sql.DB) (*Postgres, error) {
 	if db == nil {
@@ -29,7 +35,7 @@ func NewPostgres(db *sql.DB) (*Postgres, error) {
 }
 
 func (p *Postgres) List(ctx context.Context) ([]ranking.Item, error) {
-	rows, err := p.db.QueryContext(ctx, catalogQuery)
+	rows, err := p.db.QueryContext(ctx, catalogQuery, maxCatalogItems+1)
 	if err != nil {
 		return nil, fmt.Errorf("query catalog: %w", err)
 	}
@@ -37,6 +43,9 @@ func (p *Postgres) List(ctx context.Context) ([]ranking.Item, error) {
 
 	items := make([]ranking.Item, 0)
 	for rows.Next() {
+		if len(items) == maxCatalogItems {
+			return nil, ErrCatalogTooLarge
+		}
 		var item ranking.Item
 		var tagsJSON string
 		if err := rows.Scan(&item.ID, &item.Title, &tagsJSON, &item.Popularity, &item.Freshness); err != nil {

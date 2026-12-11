@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"testing"
@@ -31,7 +32,7 @@ func (catalogConn) Prepare(string) (driver.Stmt, error) { return nil, driver.Err
 func (catalogConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
 func (catalogConn) Close() error                        { return nil }
 func (c catalogConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if len(args) != 0 {
+	if len(args) != 1 || args[0].Value != int64(maxCatalogItems+1) {
 		return nil, errors.New("unexpected query arguments")
 	}
 	return c.query(ctx, query)
@@ -148,5 +149,33 @@ func TestPostgresCanceled(t *testing.T) {
 func TestPostgresNilPool(t *testing.T) {
 	if got, err := NewPostgres(nil); got != nil || err == nil {
 		t.Fatalf("repository=%v err=%v", got, err)
+	}
+}
+
+func TestPostgresSnapshotLimit(t *testing.T) {
+	for _, count := range []int{maxCatalogItems, maxCatalogItems + 1} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			rows := &catalogRows{}
+			for i := 0; i < count; i++ {
+				rows.data = append(rows.data, []driver.Value{fmt.Sprint(i), "Synthetic item", `[]`, .1, .2})
+			}
+			repo := testPostgres(t, func(_ context.Context, query string) (driver.Rows, error) {
+				if query != catalogQuery {
+					t.Fatal("unexpected catalog query")
+				}
+				return rows, nil
+			})
+			got, err := repo.List(context.Background())
+			if count > maxCatalogItems {
+				if !errors.Is(err, ErrCatalogTooLarge) || got != nil {
+					t.Fatalf("oversized snapshot: len=%d err=%v", len(got), err)
+				}
+			} else if err != nil || len(got) != count {
+				t.Fatalf("snapshot at limit: len=%d err=%v", len(got), err)
+			}
+			if !rows.closed {
+				t.Fatal("rows were not closed")
+			}
+		})
 	}
 }
