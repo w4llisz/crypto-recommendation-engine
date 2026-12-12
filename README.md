@@ -12,7 +12,7 @@ Requires Go 1.23 or newer (use a currently supported Go release for deployment).
 go run ./cmd/api
 ```
 
-The server binds to `127.0.0.1:8080` by default. Set `HTTP_ADDR` to override it. Do not expose the prototype to the internet: authentication and rate limiting are not implemented.
+The server binds to `127.0.0.1:8080` by default. Set `HTTP_ADDR` to override it. For isolated local tests, `HTTP_ADDR=127.0.0.1:0` lets the OS select a free port; the startup log reports the actual bound address. Do not expose the prototype to the internet: authentication and rate limiting are not implemented.
 
 ```sh
 curl http://127.0.0.1:8080/healthz
@@ -178,6 +178,22 @@ The HTTP integration test constructs the same runtime handlers against a migrate
 ```sh
 go test -mod=readonly -race -tags=postgres_integration -count=1 -timeout=60s ./cmd/api
 ```
+
+### PostgreSQL process restart check
+
+On Unix, a separate integration check launches the compiled API twice over real loopback HTTP sockets, sends SIGTERM to each process and requires a clean exit. It checks that the first synthetic event is created, an identical retry after restart is a duplicate, a conflicting payload is rejected, and exactly one unchanged event remains in PostgreSQL. The OS allocates each listening port; startup and shutdown waits are bounded. This verifies an orderly restart, not a database crash or forced process termination.
+
+Run only against a migrated disposable database with unused catalog ID `go-process-test-item` and event UUID `00000000-0000-4000-8000-000000000401`; the check commits synthetic rows. Set `POSTGRES_TEST_DATABASE_URL` in the local environment and use the same Go toolchain to build and test:
+
+```sh
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+go build -mod=readonly -race -o "$tmpdir/api" ./cmd/api
+POSTGRES_TEST_API_BINARY="$tmpdir/api" go test -mod=readonly -race \
+  -tags=postgres_process_integration -count=1 -timeout=60s ./cmd/api
+```
+
+CI runs this check in the existing PostgreSQL service job after the handler integration tests.
 
 ## Verification
 

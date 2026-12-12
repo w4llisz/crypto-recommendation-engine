@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -36,8 +37,13 @@ func run() error {
 		WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 16 << 10,
 	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
 	done := make(chan error, 1)
-	go func() { slog.Info("listening", "addr", addr); done <- srv.ListenAndServe() }()
+	go func() { slog.Info("listening", "addr", listener.Addr().String()); done <- srv.Serve(listener) }()
 	select {
 	case err := <-done:
 		if errors.Is(err, http.ErrServerClosed) {
