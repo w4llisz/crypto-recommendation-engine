@@ -46,25 +46,9 @@ func (p *Postgres) List(ctx context.Context) ([]ranking.Item, error) {
 		if len(items) == maxCatalogItems {
 			return nil, ErrCatalogTooLarge
 		}
-		var item ranking.Item
-		var tagsJSON string
-		if err := rows.Scan(&item.ID, &item.Title, &tagsJSON, &item.Popularity, &item.Freshness); err != nil {
-			return nil, fmt.Errorf("scan catalog row: %w", err)
-		}
-		// JSON avoids coupling the repository to a driver's array decoder.
-		var tags []*string
-		if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
-			return nil, fmt.Errorf("decode catalog tags: %w", err)
-		}
-		if tags == nil {
-			return nil, errors.New("catalog tags must be an array")
-		}
-		item.Tags = make([]string, 0, len(tags))
-		for _, tag := range tags {
-			if tag == nil {
-				return nil, errors.New("catalog tags must not contain null elements")
-			}
-			item.Tags = append(item.Tags, *tag)
+		item, err := scanCatalogItem(rows)
+		if err != nil {
+			return nil, err
 		}
 		items = append(items, item)
 	}
@@ -75,4 +59,28 @@ func (p *Postgres) List(ctx context.Context) ([]ranking.Item, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+func scanCatalogItem(rows *sql.Rows) (ranking.Item, error) {
+	var item ranking.Item
+	var tagsJSON string
+	if err := rows.Scan(&item.ID, &item.Title, &tagsJSON, &item.Popularity, &item.Freshness); err != nil {
+		return ranking.Item{}, fmt.Errorf("scan catalog row: %w", err)
+	}
+	// JSON avoids coupling the repository to a driver's array decoder.
+	var tags []*string
+	if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
+		return ranking.Item{}, fmt.Errorf("decode catalog tags: %w", err)
+	}
+	if tags == nil {
+		return ranking.Item{}, errors.New("catalog tags must be an array")
+	}
+	item.Tags = make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if tag == nil {
+			return ranking.Item{}, errors.New("catalog tags must not contain null elements")
+		}
+		item.Tags = append(item.Tags, *tag)
+	}
+	return item, nil
 }

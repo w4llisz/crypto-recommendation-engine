@@ -15,7 +15,8 @@ import (
 
 // The connector exercises database/sql's row lifecycle without a network or driver dependency.
 type catalogConnector struct {
-	query func(context.Context, string) (driver.Rows, error)
+	query         func(context.Context, string) (driver.Rows, error)
+	queryWithArgs func(context.Context, string, []driver.NamedValue) (driver.Rows, error)
 }
 
 func (c catalogConnector) Connect(context.Context) (driver.Conn, error) {
@@ -32,6 +33,9 @@ func (catalogConn) Prepare(string) (driver.Stmt, error) { return nil, driver.Err
 func (catalogConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
 func (catalogConn) Close() error                        { return nil }
 func (c catalogConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.queryWithArgs != nil {
+		return c.queryWithArgs(ctx, query, args)
+	}
 	if len(args) != 1 || args[0].Value != int64(maxCatalogItems+1) {
 		return nil, errors.New("unexpected query arguments")
 	}
