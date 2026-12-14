@@ -25,6 +25,14 @@ FROM public.catalog_items WHERE id > $1 ORDER BY id LIMIT $2`
 // items were observed in this query. Separate calls are not a shared snapshot.
 // Do not use a single page as the complete candidate set for ranking.
 func (p *Postgres) Page(ctx context.Context, afterID string, limit int) (items []ranking.Item, nextID string, err error) {
+	return readPage(ctx, p.db, afterID, limit)
+}
+
+type pageQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readPage(ctx context.Context, q pageQueryer, afterID string, limit int) (items []ranking.Item, nextID string, err error) {
 	if limit < 1 || limit > MaxPageSize || !utf8.ValidString(afterID) || strings.ContainsRune(afterID, 0) {
 		return nil, "", ErrInvalidPage
 	}
@@ -33,9 +41,9 @@ func (p *Postgres) Page(ctx context.Context, afterID string, limit int) (items [
 	}
 	var rows *sql.Rows
 	if afterID == "" {
-		rows, err = p.db.QueryContext(ctx, catalogQuery, limit+1)
+		rows, err = q.QueryContext(ctx, catalogQuery, limit+1)
 	} else {
-		rows, err = p.db.QueryContext(ctx, catalogAfterQuery, afterID, limit+1)
+		rows, err = q.QueryContext(ctx, catalogAfterQuery, afterID, limit+1)
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("query catalog page: %w", err)
