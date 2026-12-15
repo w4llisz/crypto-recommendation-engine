@@ -74,39 +74,51 @@ func (e *Engine) Recommend(interests []string, limit int) []Result {
 	if limit <= 0 {
 		return out
 	}
+	set := interestSet(interests)
+	for _, item := range e.catalog {
+		out = append(out, scoreItem(item, set))
+	}
+	sort.Slice(out, func(i, j int) bool { return better(out[i], out[j]) })
+	if limit < len(out) {
+		out = out[:limit]
+	}
+	return out
+}
+
+func interestSet(interests []string) map[string]bool {
 	interests = normalize(interests)
 	set := make(map[string]bool, len(interests))
 	for _, tag := range interests {
 		set[tag] = true
 	}
-	for _, item := range e.catalog {
-		matches := 0
-		for _, tag := range item.Tags {
-			if set[tag] {
-				matches++
-			}
+	return set
+}
+
+// scoreItem expects normalized, deduplicated item tags.
+func scoreItem(item Item, set map[string]bool) Result {
+	matches := 0
+	for _, tag := range item.Tags {
+		if set[tag] {
+			matches++
 		}
-		b := Breakdown{}
-		if len(set) == 0 {
-			b.Popularity = round(62.5 * item.Popularity)
-			b.Freshness = round(37.5 * item.Freshness)
-		} else {
-			b.Interest = round(60 * float64(matches) / float64(len(set)))
-			b.Popularity = round(25 * item.Popularity)
-			b.Freshness = round(15 * item.Freshness)
-		}
-		out = append(out, Result{ID: item.ID, Title: item.Title, Score: round(b.Interest + b.Popularity + b.Freshness), Breakdown: b})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Score == out[j].Score {
-			return out[i].ID < out[j].ID
-		}
-		return out[i].Score > out[j].Score
-	})
-	if limit < len(out) {
-		out = out[:limit]
+	b := Breakdown{}
+	if len(set) == 0 {
+		b.Popularity = round(62.5 * item.Popularity)
+		b.Freshness = round(37.5 * item.Freshness)
+	} else {
+		b.Interest = round(60 * float64(matches) / float64(len(set)))
+		b.Popularity = round(25 * item.Popularity)
+		b.Freshness = round(15 * item.Freshness)
 	}
-	return out
+	return Result{ID: item.ID, Title: item.Title, Score: round(b.Interest + b.Popularity + b.Freshness), Breakdown: b}
+}
+
+func better(a, b Result) bool {
+	if a.Score == b.Score {
+		return a.ID < b.ID
+	}
+	return a.Score > b.Score
 }
 
 func round(n float64) float64 { return math.Round(n*100) / 100 }

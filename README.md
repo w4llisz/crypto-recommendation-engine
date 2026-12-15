@@ -76,7 +76,15 @@ score = 60 * interest + 25 * popularity + 15 * freshness
 
 For cold start, score = 62.5 * popularity + 37.5 * freshness. Popularity and freshness are bounded inputs in [0, 1], not market data. Components are rounded to two decimals before summation. The memory adapter copies its inputs and returns independent snapshots (including nested tags). The recommendation service loads and validates a snapshot per request, then uses the existing immutable ranker. The consumer-owned `ranking.Catalog` interface accepts a context, so a database adapter can be introduced without coupling HTTP or scoring logic to a driver. The default mode uses the in-memory adapter; PostgreSQL mode uses the same ranking service with a database-backed catalog.
 
-The implementation copies and validates all candidates, scans them and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. Future work will consider indexed retrieval and bounded top-K ranking after measurement.
+The implementation copies and validates all candidates, scans them and sorts them: O(N * T + N log N), where T is the average candidate tag count, plus request interest normalization. This is suitable for a small catalog, not a claim of production-scale throughput. The separate bounded top-K primitive below is not yet used by the HTTP API. Future work will consider indexed retrieval after measurement.
+
+### Bounded global top-K ranking
+
+The pure ranking package now exposes `RankPages(ctx, interests, limit, source)` for a consistent, synchronously visited page source. Limits are 1–50. It shares scoring, rounding and tie-breaking with the full-sort engine. A worst-first heap retains at most K results; a better candidate replaces the root. Final results are sorted by descending score, then ascending ID. All pages must succeed before results are returned, and cancellation or a source/validation error returns no partial ranking.
+
+The source must guarantee globally unique candidate IDs (for example, a PostgreSQL primary key in one consistent traversal) and propagate visitor errors. The ranker detects duplicates within a page, but deliberately does not retain an unbounded cross-page ID set. The heap uses O(K) retained results and O(N log(K+1) + K log(K+1)) comparison work, plus scoring, per-page validation/copying and retrieval. Page memory and interest normalization are additional costs; row count is not a byte limit. Every candidate still needs to be read. These are algorithmic bounds, not measured performance.
+
+The deterministic unit tests compare complete results, including breakdowns, with full sorting over synthetic catalogs of up to 1,204 items, varied page sizes, limits, interests and tie boundaries. The HTTP API still uses the existing full-snapshot guard; wiring the ranker to PostgreSQL traversal and testing runtime parity are separate work.
 
 ## PostgreSQL schema (M1, in progress)
 
@@ -122,7 +130,7 @@ The adapter has standard-library `database/sql` connector tests covering row dec
 
 The PostgreSQL adapter exposes `Page(ctx, afterID, limit)` for bounded catalog reads in database primary-key order. Use an empty cursor for the first page, then the returned last item ID for the next page. The page size is 1–100; the query reads at most one additional row to detect continuation. An empty next ID indicates that no additional row was observed. The cursor is a parameterized SQL value, not an offset or a SQL fragment. Errors and cancellation return no partial page or continuation.
 
-Each call uses its own database statement snapshot. An unchanged catalog can be traversed without skips or duplicates, but inserts, deletes or edits between pages can change what is observed. This method is not wired into the recommendation endpoint: the existing full-snapshot guard remains in force. A single page must never be ranked as though it were the entire catalog. The consistent traversal below is available, but a global top-K merge and runtime integration are still needed before removing that guard. Page size bounds returned rows, not bytes or database work.
+Each call uses its own database statement snapshot. An unchanged catalog can be traversed without skips or duplicates, but inserts, deletes or edits between pages can change what is observed. This method is not wired into the recommendation endpoint: the existing full-snapshot guard remains in force. A single page must never be ranked as though it were the entire catalog. The consistent traversal and global top-K primitive are available separately, but runtime integration and parity tests are still needed before removing that guard. Page size bounds returned rows, not bytes or database work.
 
 The existing tagged catalog-limit integration check also traverses the oversized synthetic catalog in pages and compares all IDs with a single ordered reference query. No new migration or dependency is required.
 
