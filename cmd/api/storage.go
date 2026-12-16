@@ -75,7 +75,7 @@ func postgresHandler(ctx context.Context, dsn string, ingest bool) (http.Handler
 		}
 		recorder = postgresEventRecorder{writer}
 	}
-	return httpapi.NewWithEvents(ranking.NewService(reader), recorder), cleanup, nil
+	return httpapi.NewWithEvents(ranking.NewPagedService(reader, catalog.MaxPageSize), recorder), cleanup, nil
 }
 
 // Translate only the known catalog foreign key violation to a client error.
