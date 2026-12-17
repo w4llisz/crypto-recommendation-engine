@@ -26,7 +26,7 @@ func TestPostgresProcessRestart(t *testing.T) {
 	if dsn == "" || binary == "" {
 		t.Fatal("POSTGRES_TEST_DATABASE_URL and POSTGRES_TEST_API_BINARY are required")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -163,9 +163,9 @@ func (p *apiProcess) stop(t *testing.T) {
 	select {
 	case <-p.done:
 		if p.waitErr != nil {
-			t.Fatal("API process did not exit successfully after SIGTERM")
+			t.Fatalf("API process did not exit successfully after SIGTERM: %v", p.waitErr)
 		}
-	case <-time.After(8 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("API process did not exit within the shutdown budget")
 	}
 }
