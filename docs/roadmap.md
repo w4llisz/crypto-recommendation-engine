@@ -12,7 +12,7 @@ Each milestone must be demonstrable with automated tests and documented limitati
 | M5 — Reliability | Structured logs, metrics, tracing, load and failure tests | Reproducible benchmark with environment and percentiles; documented error/latency targets; graceful degradation |
 | M6 — Delivery | Containers, local Kubernetes, CI/CD; optional AWS/Terraform | Reproducible manifests; readiness probes; secrets excluded; resource limits; teardown instructions |
 
-## Next task: M1
+## Completed: M1
 
 - Catalog schema: versioned PostgreSQL migration and disposable-database integration checks added; runtime defaults to the in-memory catalog.
 - Demo data: optional, repeatable SQL seed and integration checks added; existing rows are preserved and missing fixture IDs are restored.
@@ -31,4 +31,9 @@ Each milestone must be demonstrable with automated tests and documented limitati
 - Bounded global top-K ranking: shared scoring and tie-breaking, worst-first heap, per-page validation and all-or-error results. Deterministic parity tests cover synthetic catalogs beyond the snapshot guard. Global ID uniqueness is a source contract; the HTTP API is unchanged.
 - PostgreSQL HTTP ranking: explicit paged recommendation service, consistent traversal with 100-item pages, existing two-second request deadline, and all-or-error top-K ranking. The standalone List guard remains; memory mode is unchanged. Added a tagged HTTP integration test for parity with full ranking over more than 1,000 synthetic items.
 - Graceful shutdown regression: the HTTP pagination integration passed, but the subsequent process restart check failed on SIGTERM. Separate the five-second header timeout from the ten-second shutdown budget, retain forced close on deadline failure, and add a loopback regression test with an incomplete request. Recheck the process restart job before closing M1.
-- Next: verify the shutdown fix in CI, review M1 acceptance criteria and documented limits, then start M2. Do not store real user behavior or personally identifying data.
+- M1 acceptance: [Go CI run 50040385201](https://github.com/w4llisz/crypto-recommendation-engine/actions/runs/50040385201) for commit 66ab6e6 passed both jobs, including migrations, concurrent idempotency, paged HTTP ranking and process restart. The M1 acceptance criteria are met for the synthetic MVP. Retention, authentication, indexed retrieval, crash recovery and production capacity remain outside this milestone.
+
+## Next task: M2
+
+- Typed recommendation API client: same-origin request, runtime response guards, explicit HTTP/protocol errors, caller-owned cancellation, locked TypeScript compiler and synthetic unit tests. Add a separate frontend verification workflow. No React UI or live API integration is claimed yet.
+- Next: add a local React/TypeScript feed with synthetic interest selection, score breakdowns, loading/empty/error states, accessible controls and a local development proxy. Verify real API integration and component behavior before closing M2. Do not collect real user behavior or personally identifying data.

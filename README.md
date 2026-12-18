@@ -87,7 +87,7 @@ The source must guarantee globally unique candidate IDs (for example, a PostgreS
 
 The deterministic unit tests compare complete results, including breakdowns, with full sorting over synthetic catalogs of up to 1,204 items, varied page sizes, limits, interests and tie boundaries. PostgreSQL HTTP recommendations now use `PagedService` with `VisitPages` and `RankPages`, a page size of 100 and the existing two-second request deadline. The guarded `List` method remains available for small snapshots but no longer limits the HTTP path. A tagged HTTP integration test inserts 1,002 synthetic candidates, including a winner beyond the first page, and compares complete top-50 results with full sorting for cold-start and personalized requests. It removes the inserted fixtures on completion.
 
-## PostgreSQL schema (M1, in progress)
+## PostgreSQL schema (M1, complete)
 
 The first versioned migration defines the catalog schema. The API defaults to the in-memory demo catalog; PostgreSQL mode is opt-in. PostgreSQL 16 is used in CI.
 
@@ -218,6 +218,21 @@ POSTGRES_TEST_API_BINARY="$tmpdir/api" go test -mod=readonly -race \
 
 CI runs this check in the existing PostgreSQL service job after the handler integration tests.
 
+## Frontend API client (M2, in progress)
+
+The first frontend slice is a framework-independent TypeScript client in `frontend/src/recommendations.ts`. It uses the existing same-origin `POST /v1/recommendations` contract and exposes the strategy, ranked items and score breakdown. The response is treated as untrusted JSON and checked at runtime (including score bounds, a maximum of 50 items and unique IDs); invalid responses fail explicitly rather than being rendered. Empty feeds are valid. HTTP failures preserve only the status, and network failures and caller-owned cancellation propagate. No cookies, redirects, implicit retries, or real user data are needed. The Go API remains the authority for request validation.
+
+Use Node.js 22 and the locked TypeScript toolchain:
+
+```sh
+cd frontend
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+```
+
+The test command compiles the client and uses Node's built-in test runner with injected fetch implementations and synthetic responses. Frontend CI is separate from Go CI. These tests do not exercise a live API or browser. React components, development proxy, request lifecycle UI, browser integration tests and synthetic event submission are future work. The client has no runtime package dependencies and no UI yet.
+
 ## Verification
 
 ```sh
@@ -232,6 +247,7 @@ CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental mileston
 ## Layout
 
 ```text
+frontend/          TypeScript recommendation API client and tests
 cmd/api/           HTTP server, timeouts and graceful shutdown
 internal/ranking/  deterministic ranking, repository contract and recommendation service
 internal/catalog/  in-memory and PostgreSQL repository adapters and tests
