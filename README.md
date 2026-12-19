@@ -231,7 +231,13 @@ npm run typecheck
 npm test
 ```
 
-The test command compiles the client and uses Node's built-in test runner with injected fetch implementations and synthetic responses. Frontend CI is separate from Go CI. These tests do not exercise a live API or browser. React components, development proxy, request lifecycle UI, browser integration tests and synthetic event submission are future work. The client has no runtime package dependencies and no UI yet.
+The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These tests do not exercise a live API or browser. React components, development proxy, browser integration tests and synthetic event submission are future work. The frontend has no runtime package dependencies and no UI yet.
+
+### Feed request lifecycle
+
+`frontend/src/feed.ts` exposes a framework-independent `FeedController`. Each load publishes a discriminated `FeedState`: `loading`, `ready`, `empty`, or `error`. Successful states carry the validated API response; errors expose no raw diagnostic. Each new load aborts the previous request and uses controller identity to reject stale success or failure callbacks, including when a transport ignores cancellation. Explicit retry is another load; there are no automatic retries or caching.
+
+A future React feed should own one stable controller per component, call `load(request, setState)` when its request changes, and call `cancel()` during effect cleanup. Cancellation invalidates the current request without publishing a new state; the caller owns presentation after cleanup. Cancellation is cooperative and does not guarantee that server work stops. No independent client deadline is implemented. The deterministic tests exercise out-of-order results, cleanup, empty results, failures and retry without timers or a live server.
 
 ## Verification
 
@@ -247,7 +253,7 @@ CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental mileston
 ## Layout
 
 ```text
-frontend/          TypeScript recommendation API client and tests
+frontend/          TypeScript API client, feed controller and tests
 cmd/api/           HTTP server, timeouts and graceful shutdown
 internal/ranking/  deterministic ranking, repository contract and recommendation service
 internal/catalog/  in-memory and PostgreSQL repository adapters and tests
