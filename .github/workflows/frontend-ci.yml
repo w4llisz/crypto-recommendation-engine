@@ -8,7 +8,7 @@ permissions:
 jobs:
   api-client:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -22,3 +22,14 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Build API for frontend contract check
+        working-directory: .
+        run: go build -mod=readonly -o "$RUNNER_TEMP/recommendation-api" ./cmd/api
+      - name: Verify frontend contract against compiled API
+        env:
+          RECOMMENDATION_API_BINARY: ${{ runner.temp }}/recommendation-api
+        run: npm run test:integration

@@ -231,13 +231,26 @@ npm run typecheck
 npm test
 ```
 
-The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These tests do not exercise a live API or browser. React components, development proxy, browser integration tests and synthetic event submission are future work. The frontend has no runtime package dependencies and no UI yet.
+The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These unit tests do not exercise a live API or browser. The separate loopback contract check below exercises the compiled Go API. React components, development proxy, browser integration tests and synthetic event submission are future work. The frontend has no runtime package dependencies and no UI yet.
 
 ### Feed request lifecycle
 
 `frontend/src/feed.ts` exposes a framework-independent `FeedController`. Each load publishes a discriminated `FeedState`: `loading`, `ready`, `empty`, or `error`. Successful states carry the validated API response; errors expose no raw diagnostic. Each new load aborts the previous request and uses controller identity to reject stale success or failure callbacks, including when a transport ignores cancellation. Explicit retry is another load; there are no automatic retries or caching.
 
 A future React feed should own one stable controller per component, call `load(request, setState)` when its request changes, and call `cancel()` during effect cleanup. Cancellation invalidates the current request without publishing a new state; the caller owns presentation after cleanup. Cancellation is cooperative and does not guarantee that server work stops. No independent client deadline is implemented. The deterministic tests exercise out-of-order results, cleanup, empty results, failures and retry without timers or a live server.
+
+### Frontend-to-API contract check
+
+On Unix with Node.js 22 and the Go toolchain, run from the repository root after installing the locked frontend dependencies:
+
+```sh
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+go build -mod=readonly -o "$tmpdir/api" ./cmd/api
+(cd frontend && RECOMMENDATION_API_BINARY="$tmpdir/api" npm run test:integration)
+```
+
+The test launches the compiled API in memory mode on an OS-assigned loopback port with synthetic event ingestion disabled and a minimal child environment. It checks liveness, personalized ranking and score explanation, cold start, limit validation and feed-controller error recovery over real HTTP. Node adapts the known relative API path to the local origin. Bounded startup, requests and process cleanup fail the test on timeout; SIGTERM must result in a clean exit, with SIGKILL as a last-resort cleanup only. Frontend CI builds the Go API and runs the check separately from the mocked unit tests. This checks the synthetic HTTP contract, not browser CORS, React rendering, PostgreSQL behavior or production latency.
 
 ## Verification
 
