@@ -16,12 +16,40 @@ type LoadRecommendations = (
 export class FeedController {
   private active?: AbortController;
 
-  constructor(private readonly fetchFeed: LoadRecommendations = fetchRecommendations) {}
+  constructor(
+    private readonly fetchFeed: LoadRecommendations = fetchRecommendations,
+    private readonly timeoutMs = 5000,
+  ) {
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) {
+      throw new RangeError("Invalid feed timeout");
+    }
+  }
 
   cancel(): void {
     const previous = this.active;
     this.active = undefined;
     previous?.abort();
+  }
+
+  private async fetchWithDeadline(request: RecommendationRequest, current: AbortController): Promise<RecommendationResponse> {
+    const { signal } = current;
+    let onAbort = () => {};
+    const timer = setTimeout(() => {
+      current.abort(new DOMException("Recommendation request timed out", "TimeoutError"));
+    }, this.timeoutMs);
+    try {
+      // Settle the feed even if an injected transport ignores the signal.
+      // Attach both handlers so late transport failures are observed.
+      return await new Promise<RecommendationResponse>((resolve, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+        signal.throwIfAborted();
+        this.fetchFeed(request, signal).then(resolve, reject);
+      });
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    }
   }
 
   async load(request: RecommendationRequest, publish: (state: FeedState) => void): Promise<void> {
@@ -35,7 +63,7 @@ export class FeedController {
       if (this.active !== current) return;
       let state: FeedState;
       try {
-        const response = await this.fetchFeed(request, current.signal);
+        const response = await this.fetchWithDeadline(request, current);
         state = response.items.length === 0
           ? { status: "empty", response }
           : { status: "ready", response };
