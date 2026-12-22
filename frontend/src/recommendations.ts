@@ -60,6 +60,40 @@ function isResponse(value: unknown): value is RecommendationResponse {
     && new Set(value.items.map((item) => item.id)).size === value.items.length;
 }
 
+const MAX_RESPONSE_BYTES = 256 * 1024;
+
+async function readBoundedJSON(response: Response, signal?: AbortSignal): Promise<unknown> {
+  if (!response.body) throw new RecommendationProtocolError();
+  const reader = response.body.getReader();
+  let complete = false;
+  try {
+    const bytes = new Uint8Array(MAX_RESPONSE_BYTES);
+    let length = 0;
+    while (true) {
+      signal?.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) {
+        complete = true;
+        break;
+      }
+      // Count actual decoded body bytes, not the untrusted Content-Length header.
+      if (value.byteLength > bytes.length - length) throw new RecommendationProtocolError();
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    try {
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
+    } catch {
+      throw new RecommendationProtocolError();
+    }
+  } finally {
+    // Cleanup is best effort; a slow cancellation must not delay the error.
+    if (!complete) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 // Use a relative URL so the future UI can share the API origin via a local proxy.
 // Callers own cancellation; no hidden retries or user identifiers are added.
 export async function fetchRecommendations(
@@ -75,16 +109,16 @@ export async function fetchRecommendations(
     body: JSON.stringify({ interests: request.interests, limit: request.limit }),
     signal,
   });
-  if (!response.ok) throw new RecommendationHTTPError(response.status);
-  const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  if (mediaType !== "application/json") throw new RecommendationProtocolError();
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new RecommendationProtocolError();
-    throw error;
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw new RecommendationHTTPError(response.status);
   }
+  const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    void response.body?.cancel().catch(() => {});
+    throw new RecommendationProtocolError();
+  }
+  const body = await readBoundedJSON(response, signal);
   if (!isResponse(body)) throw new RecommendationProtocolError();
   return body;
 }

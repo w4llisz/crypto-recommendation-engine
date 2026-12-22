@@ -89,13 +89,10 @@ test("preserves network errors and caller cancellation", async () => {
   await assert.rejects(pending, { name: "AbortError" });
 });
 
-test("does not mask cancellation while reading the response body", async () => {
+test("does not mask cancellation before reading the response body", async () => {
   const controller = new AbortController();
   controller.abort();
-  const response = {
-    ok: true,
-    headers: new Headers({ "Content-Type": "application/json" }),
-    json: async () => { throw controller.signal.reason; },
-  };
+  const response = Response.json(feed);
   await assert.rejects(fetchRecommendations({}, controller.signal, async () => response), { name: "AbortError" });
+  assert.equal(response.body.locked, false);
 });

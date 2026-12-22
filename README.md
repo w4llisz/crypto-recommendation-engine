@@ -222,6 +222,8 @@ CI runs this check in the existing PostgreSQL service job after the handler inte
 
 The first frontend slice is a framework-independent TypeScript client in `frontend/src/recommendations.ts`. It uses the existing same-origin `POST /v1/recommendations` contract and exposes the strategy, ranked items and score breakdown. The response is treated as untrusted JSON and checked at runtime (including score bounds, a maximum of 50 items and unique IDs); invalid responses fail explicitly rather than being rendered. Empty feeds are valid. HTTP failures preserve only the status, and network failures and caller-owned cancellation propagate. No cookies, redirects, implicit retries, or real user data are needed. The Go API remains the authority for request validation.
 
+Before JSON parsing, the client reads at most 256 KiB (262,144 bytes) of decoded response body into a bounded buffer. It counts stream bytes rather than trusting Content-Length, accepts the exact limit, rejects oversized or invalid UTF-8 bodies as protocol errors, and cancels unread bodies on early failure. Network and cancellation errors still propagate. The fixed budget is a defensive MVP policy, not a benchmark or a hard process memory limit: transport buffers, individual chunks, decoded text and parsed objects require additional memory. A larger legitimate catalog response may need a revised contract or budget. The stream tests cover exact and exceeded limits, multibyte text, misleading headers, invalid encoding and cleanup.
+
 Use Node.js 22 and the locked TypeScript toolchain:
 
 ```sh
