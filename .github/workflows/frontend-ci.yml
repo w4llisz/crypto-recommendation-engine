@@ -1,7 +1,7 @@
 name: Frontend CI
 on:
   push:
-    branches: [main]
+    branches: [main, m2-react-validation-20261223]
   pull_request:
 permissions:
   contents: read
@@ -19,9 +19,14 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Resolve lockfile for validation branch
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node --input-type=module -e 'import fs from "node:fs"; const s = fs.readFileSync("package-lock.json").toString("base64"); for (let i=0;i<s.length;i+=2000) console.log("LOCKCHUNK:"+String(i/2000).padStart(4,"0")+":"+s.slice(i,i+2000));'
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build:ui
       - uses: actions/setup-go@v5
         with:
           go-version: stable

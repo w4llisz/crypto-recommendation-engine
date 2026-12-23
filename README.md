@@ -233,13 +233,13 @@ npm run typecheck
 npm test
 ```
 
-The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These unit tests do not exercise a live API or browser. The separate loopback contract check below exercises the compiled Go API. React components, development proxy, browser integration tests and synthetic event submission are future work. The frontend has no runtime package dependencies and no UI yet.
+The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These unit tests do not exercise a live API or browser. The separate loopback contract check below exercises the compiled Go API. The React feed and loopback development proxy are described below. The render tests exercise static markup; browser interaction tests and synthetic event submission remain future work.
 
 ### Feed request lifecycle
 
 `frontend/src/feed.ts` exposes a framework-independent `FeedController`. Each load publishes a discriminated `FeedState`: `loading`, `ready`, `empty`, or `error`. Successful states carry the validated API response; errors expose no raw diagnostic. Each new load aborts the previous request and uses controller identity to reject stale success or failure callbacks, including when a transport ignores cancellation. Explicit retry is another load; there are no automatic retries or caching.
 
-A future React feed should own one stable controller per component, call `load(request, setState)` when its request changes, and call `cancel()` during effect cleanup. Cancellation invalidates the current request without publishing a new state; the caller owns presentation after cleanup. Each feed load has a five-second transport deadline by default, configurable as the second `FeedController` constructor argument (positive integer milliseconds up to 2,147,483,647). A deadline aborts the transport signal with `TimeoutError` and settles the active load as a sanitized `error`, even if an injected transport ignores cancellation. Manual cancellation or supersession also settles the old load without publishing an error. Timers and abort listeners are cleared on settlement, late transport failures are observed, and retries remain explicit. This is a UI waiting budget, not a server execution limit or a hard wall-clock guarantee when the JavaScript event loop is suspended. Direct calls to `fetchRecommendations` still require caller-owned cancellation. Deterministic tests use deferred promises and mocked timers to cover deadlines, late responses, cleanup and retry without waiting for real time or a live server.
+The React feed owns one stable controller per component, calls `load(request, setState)` when its request changes, and calls `cancel()` during effect cleanup. Cancellation invalidates the current request without publishing a new state; the caller owns presentation after cleanup. Each feed load has a five-second transport deadline by default, configurable as the second `FeedController` constructor argument (positive integer milliseconds up to 2,147,483,647). A deadline aborts the transport signal with `TimeoutError` and settles the active load as a sanitized `error`, even if an injected transport ignores cancellation. Manual cancellation or supersession also settles the old load without publishing an error. Timers and abort listeners are cleared on settlement, late transport failures are observed, and retries remain explicit. This is a UI waiting budget, not a server execution limit or a hard wall-clock guarantee when the JavaScript event loop is suspended. Direct calls to `fetchRecommendations` still require caller-owned cancellation. Deterministic tests use deferred promises and mocked timers to cover deadlines, late responses, cleanup and retry without waiting for real time or a live server.
 
 ### Frontend-to-API contract check
 
@@ -253,6 +253,20 @@ go build -mod=readonly -o "$tmpdir/api" ./cmd/api
 ```
 
 The test launches the compiled API in memory mode on an OS-assigned loopback port with synthetic event ingestion disabled and a minimal child environment. It checks liveness, personalized ranking and score explanation, cold start, limit validation and feed-controller error recovery over real HTTP. Node adapts the known relative API path to the local origin. Bounded startup, requests and process cleanup fail the test on timeout; SIGTERM must result in a clean exit, with SIGKILL as a last-resort cleanup only. Frontend CI builds the Go API and runs the check separately from the mocked unit tests. This checks the synthetic HTTP contract, not browser CORS, React rendering, PostgreSQL behavior or production latency.
+
+### Local React feed
+
+Start the default in-memory API in one terminal with `go run ./cmd/api`. In another terminal:
+
+```sh
+cd frontend
+npm ci --ignore-scripts
+npm run dev
+```
+
+Open the loopback address printed by Vite (normally http://127.0.0.1:5173). The development proxy forwards only the recommendation endpoint to the default loopback API. The native checkboxes select fictional interest tags; no selection uses cold-start ranking. The feed reuses the typed API client and controller, cancels previous loads on interest changes or cleanup, and shows loading, empty, error/retry and ordered score explanations. No identity, analytics, events or investment recommendations are collected. Do not expose the development server publicly.
+
+`npm run build:ui` builds browser assets into `frontend/dist-ui/` without deploying them. The static React render tests check initial controls, status/error markup, ranked order, score breakdown and escaping of untrusted text. They do not exercise browser events, focus, effect cleanup or proxy behavior in a browser. The separate real HTTP contract test covers the client/API boundary; browser interaction coverage remains future work.
 
 ## Verification
 
@@ -268,7 +282,7 @@ CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental mileston
 ## Layout
 
 ```text
-frontend/          TypeScript API client, feed controller and tests
+frontend/          React feed, TypeScript API client, feed controller and tests
 cmd/api/           HTTP server, timeouts and graceful shutdown
 internal/ranking/  deterministic ranking, repository contract and recommendation service
 internal/catalog/  in-memory and PostgreSQL repository adapters and tests

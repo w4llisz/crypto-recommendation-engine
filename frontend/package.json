@@ -7,9 +7,18 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "npm run build && node --test test/*.test.mjs",
-    "test:integration": "npm run build && node --test test/integration/api.test.mjs"
+    "test:integration": "npm run build && node --test test/integration/api.test.mjs",
+    "dev": "vite",
+    "build:ui": "vite build"
   },
   "devDependencies": {
-    "typescript": "5.8.3"
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.8.3",
+    "vite": "7.3.1"
+  },
+  "dependencies": {
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
   }
 }
