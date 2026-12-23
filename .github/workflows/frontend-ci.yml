@@ -23,6 +23,7 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact react@19 react-dom@19
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev --save-exact vite@7 @types/react@19 @types/react-dom@19
+          npm audit fix --package-lock-only --ignore-scripts --no-fund || true
           node --input-type=module -e 'import fs from "node:fs"; console.log("PACKAGEJSON:"+fs.readFileSync("package.json").toString("base64"));'
           node --input-type=module -e 'import fs from "node:fs"; const s = fs.readFileSync("package-lock.json").toString("base64"); for (let i=0;i<s.length;i+=2000) console.log("LOCKCHUNK:"+String(i/2000).padStart(4,"0")+":"+s.slice(i,i+2000));'
       - run: npm ci --ignore-scripts
