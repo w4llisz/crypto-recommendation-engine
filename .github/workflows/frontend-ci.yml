@@ -35,3 +35,12 @@ jobs:
         env:
           RECOMMENDATION_API_BINARY: ${{ runner.temp }}/recommendation-api
         run: npm run test:integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install isolated browser test dependencies
+        run: python -m pip install -r test/browser/requirements.txt
+      - name: Verify browser keyboard interaction and retry
+        env:
+          RECOMMENDATION_API_BINARY: ${{ runner.temp }}/recommendation-api
+        run: python test/browser/smoke.py

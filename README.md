@@ -233,7 +233,7 @@ npm run typecheck
 npm test
 ```
 
-The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These unit tests do not exercise a live API or browser. The separate loopback contract check below exercises the compiled Go API. The React feed and loopback development proxy are described below. The render tests exercise static markup; browser interaction tests and synthetic event submission remain future work.
+The test command compiles the client and feed controller and uses Node's built-in test runner with injected fetch implementations, deferred promises and synthetic responses. Frontend CI is separate from Go CI. These unit tests do not exercise a live API or browser. The separate loopback contract check below exercises the compiled Go API. The React feed and loopback development proxy are described below. The render tests exercise static markup; the browser smoke check below exercises real keyboard interactions. Synthetic event submission remains future work.
 
 ### Feed request lifecycle
 
@@ -266,7 +266,23 @@ npm run dev
 
 Open the loopback address printed by Vite (normally http://127.0.0.1:5173). The development proxy forwards only the recommendation endpoint to the default loopback API. The native checkboxes select fictional interest tags; no selection uses cold-start ranking. The feed reuses the typed API client and controller, cancels previous loads on interest changes or cleanup, and shows loading, empty, error/retry and ordered score explanations. No identity, analytics, events or investment recommendations are collected. Do not expose the development server publicly.
 
-`npm run build:ui` builds browser assets into `frontend/dist-ui/` without deploying them. The static React render tests check initial controls, status/error markup, ranked order, score breakdown and escaping of untrusted text. They do not exercise browser events, focus, effect cleanup or proxy behavior in a browser. The separate real HTTP contract test covers the client/API boundary; browser interaction coverage remains future work.
+`npm run build:ui` builds browser assets into `frontend/dist-ui/` without deploying them. The static React render tests check initial controls, status/error markup, ranked order, score breakdown and escaping of untrusted text. They do not exercise browser events, focus, effect cleanup or proxy behavior in a browser. The separate real HTTP contract test covers the client/API boundary.
+
+### Browser smoke check
+
+On a local Unix machine with Python 3.13, Node.js 22, Go and Chrome installed, run from the repository root:
+
+```sh
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+go build -mod=readonly -o "$tmpdir/api" ./cmd/api
+python3 -m venv "$tmpdir/venv"
+"$tmpdir/venv/bin/python" -m pip install -r frontend/test/browser/requirements.txt
+(cd frontend && npm ci --ignore-scripts)
+RECOMMENDATION_API_BINARY="$tmpdir/api" "$tmpdir/venv/bin/python" frontend/test/browser/smoke.py
+```
+
+The test requires free loopback ports 8080 and 5173 and starts the real in-memory API (events disabled) and Vite development server. Playwright drives headless Chrome; set `BROWSER_EXECUTABLE` to use an installed Chromium-compatible browser instead. It asserts initial cold-start ordering, native Tab/Space selection and focus, personalized score display, deselection, a single injected HTTP 503 with sanitized UI, and retry against the real API. Startup, browser assertions and process cleanup are bounded. Browser dependencies are isolated and version-pinned separately from the application. Frontend CI runs the smoke check using its installed Chrome. This is one browser and a synthetic fixture, not cross-browser coverage, stale-response interaction coverage, a full accessibility audit or PostgreSQL integration.
 
 ## Verification
 
