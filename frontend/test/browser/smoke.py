@@ -59,6 +59,56 @@ def wait_http(process, url):
     raise RuntimeError(f"Server readiness timed out: {url}")
 
 
+def check_superseded_request(page, first, bitcoin):
+    # Hold exactly one real response at the browser fetch boundary. Ignore its
+    # transport abort deliberately, so a late response can still reach the client.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        const held = window.__heldFeed = {};
+        const gate = new Promise(resolve => { held.release = resolve; });
+        window.fetch = async (input, init) => {
+            if (input !== "/v1/recommendations") {
+                return original.call(window, input, init);
+            }
+            window.fetch = original;
+            held.signal = init.signal;
+            const response = await original.call(window, input, {
+                ...init, signal: undefined
+            });
+            held.title = (await response.clone().json()).items[0].title;
+            held.ready = true;
+            await gate;
+            held.returned = true;
+            return response;
+        };
+    }""")
+
+    page.keyboard.press("Space")
+    expect(bitcoin).to_be_checked()
+    page.wait_for_function("window.__heldFeed.ready === true")
+    assert page.evaluate("window.__heldFeed.title") == BITCOIN_TITLE
+    assert page.evaluate("window.__heldFeed.signal.aborted") is False
+    expect(page.get_by_role("status")).to_have_text("Loading recommendations...")
+
+    # A newer cold-start request must finish while the personalized one is held.
+    page.keyboard.press("Space")
+    expect(bitcoin).not_to_be_checked()
+    expect(first).to_have_text(COLD_TITLE)
+    assert page.evaluate("window.__heldFeed.signal.aborted") is True
+    assert page.evaluate("window.__heldFeed.returned !== true")
+
+    # Release the real but obsolete response, then allow browser promise and
+    # rendering work to run before checking the current feed.
+    page.evaluate("window.__heldFeed.release()")
+    page.wait_for_function("window.__heldFeed.returned === true")
+    page.evaluate("""() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)))""")
+    expect(first).to_have_text(COLD_TITLE)
+    expect(bitcoin).not_to_be_checked()
+    expect(bitcoin).to_be_focused()
+    expect(page.get_by_role("alert")).to_have_count(0)
+
+
 def check_feed():
     with sync_playwright() as playwright:
         executable = os.environ.get("BROWSER_EXECUTABLE")
@@ -92,6 +142,8 @@ def check_feed():
             page.keyboard.press("Space")
             expect(bitcoin).not_to_be_checked()
             expect(first).to_have_text(COLD_TITLE, timeout=8000)
+
+            check_superseded_request(page, first, bitcoin)
 
             # Inject one synthetic failure at the browser boundary, then retry
             # through the unmodified Vite proxy and real Go API.
@@ -135,7 +187,7 @@ def main():
         ) as vite:
             wait_http(vite, UI_ORIGIN)
             check_feed()
-    print("Browser smoke passed: cold start, keyboard selection, score, and retry")
+    print("Browser smoke passed: cold start, keyboard selection, score, supersession, and retry")
 
 
 if __name__ == "__main__":
