@@ -284,6 +284,14 @@ RECOMMENDATION_API_BINARY="$tmpdir/api" "$tmpdir/venv/bin/python" frontend/test/
 
 The test requires free loopback ports 8080 and 5173 and starts the real in-memory API (events disabled) and Vite development server. Playwright drives headless Chrome; set `BROWSER_EXECUTABLE` to use an installed Chromium-compatible browser instead. It asserts initial cold-start ordering, native Tab/Space selection and focus, personalized score display, deselection, a superseded personalized response and a newer cold-start response, a single injected HTTP 503 with sanitized UI, and retry against the real API. The supersession check deliberately ignores the older fetch's transport abort and holds its real response until the newer request renders; it verifies the older signal is aborted and the released response does not replace the current feed or surface an error. This is a browser-boundary fault injection, not a claim that server work was canceled. Startup, browser assertions and process cleanup are bounded. Browser dependencies are isolated and version-pinned separately from the application. Frontend CI runs the smoke check using its installed Chrome. This is one browser and a synthetic fixture, not cross-browser coverage, a full accessibility audit or PostgreSQL integration.
 
+## Candidate snapshot cache contract (M3)
+
+`catalog.CachedCatalog` is an opt-in cache-aside decorator for the existing `ranking.Catalog` snapshot interface. It caches complete synthetic candidates, not ranked results or request interests. Use a versioned, source-specific key such as `catalog:v1:demo`; never include user identifiers. A valid empty hit is distinct from a miss. Hits are checked for item count and ranking validity; misses, invalid entries, and cache errors fall back to the authoritative source. A source error is not masked. A failed cache fill does not discard a successful source read.
+
+The constructor requires positive limits: TTL up to five minutes, per-operation timeout up to one second, and at most 1,000 cached items. These are defensive MVP ceilings, not measured targets. An oversized source result is returned intact without caching. Cache data is copied at the boundary, and the caller's cancellation takes precedence over fallback. Cache adapters must enforce TTL, concurrency safety, and cooperative cancellation; the decorator cannot preempt a blocking adapter. Item count is not a serialized byte budget.
+
+This is a library boundary with deterministic stub-backed tests, not an active runtime cache. No Redis connection, hit-rate metric, eviction policy, cache stampede protection, or indexed candidate retrieval is implemented yet. The default memory and PostgreSQL runtime paths are unchanged; do not replace PostgreSQL's bounded paged traversal with this full-snapshot adapter. A later Redis adapter must bound decoded bytes and implement expiration before runtime wiring.
+
 ## Verification
 
 ```sh
