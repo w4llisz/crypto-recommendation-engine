@@ -45,3 +45,7 @@ Each milestone must be demonstrable with automated tests and documented limitati
 - Browser supersession regression: hold one real personalized response at the fetch boundary while allowing a newer cold-start request to render. Deliberately ignore transport cancellation on the older fetch, verify its signal is aborted, then release the response and check that the latest feed, focus and error-free UI remain intact. No server cancellation guarantee.
 - M2 acceptance: interest selection, loading/error states, keyboard navigation, typed API client, component tests and browser supersession coverage are implemented; require a successful frontend CI run before entering M3. No cross-browser audit or real behavior collection.
 - Next (M3): define the candidate retrieval and cache contracts, including bounded TTL and fallback behavior, before adding Redis. Do not collect real user behavior or personally identifying data.
+
+## In progress: M3
+
+- Snapshot cache boundary: add a cache-aside decorator for bounded complete candidate snapshots, with a source-specific versioned key, TTL and per-operation deadline ceilings, validated hits, empty-hit semantics, cache-failure fallback, copy isolation and caller cancellation. Stub-backed tests cover ranking parity and error paths. No runtime wiring or Redis yet; preserve the existing paged PostgreSQL path. Next: implement a byte-bounded Redis adapter with actual expiration checks and hit/miss instrumentation.
