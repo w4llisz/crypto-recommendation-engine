@@ -199,3 +199,33 @@ func TestCachedCatalogCancellationAndSourceError(t *testing.T) {
 		})
 	}
 }
+
+func TestCachedCatalogTimeouts(t *testing.T) {
+	items := ranking.DemoCatalog()
+	loads, writes := 0, 0
+	cache := snapshotCacheStub{
+		get: func(ctx context.Context, key string) ([]ranking.Item, bool, error) {
+			<-ctx.Done()
+			return nil, false, ctx.Err()
+		},
+		put: func(ctx context.Context, key string, items []ranking.Item, ttl time.Duration) error {
+			writes++
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	source := snapshotSourceFunc(func(context.Context) ([]ranking.Item, error) {
+		loads++
+		return clone(items), nil
+	})
+	c, err := NewCachedCatalog(source, cache, "catalog:v1:demo", time.Minute, time.Millisecond, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got, err := c.List(ctx)
+	if err != nil || !reflect.DeepEqual(got, items) || loads != 1 || writes != 1 {
+		t.Fatalf("cache timeout fallback failed: %v, %v, loads=%d writes=%d", got, err, loads, writes)
+	}
+}
