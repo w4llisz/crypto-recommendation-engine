@@ -49,3 +49,5 @@ Each milestone must be demonstrable with automated tests and documented limitati
 ## In progress: M3
 
 - Snapshot cache boundary: add a cache-aside decorator for bounded complete candidate snapshots, with a source-specific versioned key, TTL and per-operation deadline ceilings, validated hits, empty-hit semantics, cache-failure fallback, copy isolation and caller cancellation. Stub-backed tests cover ranking parity and error paths. No runtime wiring or Redis yet; preserve the existing paged PostgreSQL path. Next: implement a byte-bounded Redis adapter with actual expiration checks and hit/miss instrumentation.
+
+- Snapshot JSON codec: bound encoded and decoded payloads to 256 KiB and 1,000 items, preflight input strings, preserve empty-hit semantics, validate ranking data and test exact byte boundaries, escaping expansion and malformed inputs. No Redis transport or runtime wiring yet; next implement bounded Redis reads, TTL and integration tests.
