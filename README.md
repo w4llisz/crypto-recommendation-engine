@@ -292,6 +292,9 @@ The constructor requires positive limits: TTL up to five minutes, per-operation 
 
 This is a library boundary with deterministic stub-backed tests, not an active runtime cache. No Redis connection, hit-rate metric, eviction policy, cache stampede protection, or indexed candidate retrieval is implemented yet. The default memory and PostgreSQL runtime paths are unchanged; do not replace PostgreSQL's bounded paged traversal with this full-snapshot adapter. A later Redis adapter must bound decoded bytes and implement expiration before runtime wiring.
 
+
+The internal snapshot codec now bounds JSON payloads to 256 KiB and 1,000 items. It preflights string bytes and empty-string overhead before encoding, checks the actual escaped payload length, and validates decoded catalog data. Empty snapshots are encoded as `[]`; malformed JSON, invalid UTF-8, unknown fields, trailing JSON and invalid ranking inputs are rejected. These are defensive limits, not performance measurements or a complete integrity check. The codec does not bound bytes already buffered by the network client: the future Redis adapter must implement bounded reads and TTL separately. The runtime is unchanged.
+
 ## Verification
 
 ```sh
