@@ -87,3 +87,26 @@ jobs:
         run: |
           go build -mod=readonly -race -o "$POSTGRES_TEST_API_BINARY" ./cmd/api
           go test -mod=readonly -race -tags=postgres_process_integration -count=1 -timeout=60s ./cmd/api
+  redis-integration:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Verify snapshot cache against Redis
+        timeout-minutes: 2
+        env:
+          REDIS_TEST_ADDR: 127.0.0.1:${{ job.services.redis.ports[6379] }}
+        run: go test -mod=readonly -race -count=1 -timeout=30s -run '^TestRedisIntegration$' ./internal/catalog
