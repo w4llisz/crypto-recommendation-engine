@@ -297,36 +297,7 @@ The internal snapshot codec now bounds JSON payloads to 256 KiB and 1,000 items.
 
 The development-only `catalog.RedisSnapshotCache` implements `SnapshotCache` over RESP2 using literal loopback addresses only. It supports GET and atomic SET with PX expiration (1 ms to 5 minutes, rounded down to whole milliseconds), rejects oversized bulk replies before allocating the payload, limits reply headers to a 4 KiB reader, and closes each connection after one operation. Each network operation has a one-second ceiling and inherits caller cancellation. This intentionally narrow transport has no pooling, authentication, TLS, cluster support or automatic retries; it is not a production Redis client. It does not limit kernel socket buffers or Redis server work. Default runtime storage is unchanged.
 
-With a disposable local Redis instance listening on loopback, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisIntegration
-
-```sh
-gofmt -l .
-go vet ./...
-go test -race -cover ./...
-go build ./cmd/api
-```
-
-CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental milestones and acceptance criteria.
-
-## Layout
-
-```text
-frontend/          React feed, TypeScript API client, feed controller and tests
-cmd/api/           HTTP server, timeouts and graceful shutdown
-internal/ranking/  deterministic ranking, repository contract and recommendation service
-internal/catalog/  in-memory and PostgreSQL repository adapters and tests
-internal/events/   synthetic event writer and idempotency tests
-internal/httpapi/  API handlers, request validation and contract tests
-.github/workflows/ CI definition
-```
-
-## Design decisions
-
-- Start as a small modular Go service, not a distributed system. Add dependencies only when a feature requires them.
-- Prefer deterministic, inspectable scoring before introducing machine learning.
-- Keep real user data and credentials out of the demo.
-- Establish correctness and measurable baselines before optimizing or deploying.
- ./internal/catalog`. The integration test uses unique expiring synthetic keys and checks miss, hit, empty hit, expiration and an oversized reply. Go CI runs it with a dedicated Redis service container. No external cache or deployment is required.
+With a disposable local Redis instance listening on loopback, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisIntegration$' ./internal/catalog`. The integration test uses unique expiring synthetic keys and checks miss, hit, empty hit, expiration and an oversized reply. Go CI runs it with a dedicated Redis service container. No external cache or deployment is required.
 
 ## Verification
 
