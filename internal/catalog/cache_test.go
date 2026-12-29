@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,6 +80,9 @@ func TestCachedCatalogReadThrough(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, engine.Recommend([]string{"bitcoin"}, 2)) {
 		t.Fatalf("cached ranking differs: %v, %v", got, err)
 	}
+	if got := c.Stats(); got != (CacheStats{Hits: 3, Misses: 1, Writes: 1}) {
+		t.Fatalf("unexpected cache stats: %+v", got)
+	}
 }
 
 func TestCachedCatalogFallback(t *testing.T) {
@@ -89,11 +93,12 @@ func TestCachedCatalogFallback(t *testing.T) {
 		items []ranking.Item
 		hit   bool
 		err   error
+		want  CacheStats
 	}{
-		{name: "miss"},
-		{name: "read error", hit: true, items: items, err: broken},
-		{name: "invalid cached item", hit: true, items: []ranking.Item{{ID: "invalid"}}},
-		{name: "oversized cached snapshot", hit: true, items: append(clone(items), items[0])},
+		{name: "miss", want: CacheStats{Misses: 1, WriteErrors: 1}},
+		{name: "read error", hit: true, items: items, err: broken, want: CacheStats{ReadErrors: 1, WriteErrors: 1}},
+		{name: "invalid cached item", hit: true, items: []ranking.Item{{ID: "invalid"}}, want: CacheStats{InvalidHits: 1, WriteErrors: 1}},
+		{name: "oversized cached snapshot", hit: true, items: append(clone(items), items[0]), want: CacheStats{InvalidHits: 1, WriteErrors: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loads, writes := 0, 0
@@ -118,6 +123,9 @@ func TestCachedCatalogFallback(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(got, items) || loads != 1 || writes != 1 {
 				t.Fatalf("fallback failed: %v, %v, loads=%d writes=%d", got, err, loads, writes)
 			}
+			if got := c.Stats(); got != tc.want {
+				t.Fatalf("stats: %+v, want %+v", got, tc.want)
+			}
 		})
 	}
 }
@@ -128,9 +136,10 @@ func TestCachedCatalogEmptyAndOversized(t *testing.T) {
 		hit   bool
 		items []ranking.Item
 		loads int
+		want  CacheStats
 	}{
-		{name: "empty hit", hit: true},
-		{name: "large source", items: ranking.DemoCatalog(), loads: 1},
+		{name: "empty hit", hit: true, want: CacheStats{Hits: 1}},
+		{name: "large source", items: ranking.DemoCatalog(), loads: 1, want: CacheStats{Misses: 1, WriteSkipped: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loads := 0
@@ -153,6 +162,9 @@ func TestCachedCatalogEmptyAndOversized(t *testing.T) {
 			if err != nil || len(got) != len(tc.items) || loads != tc.loads {
 				t.Fatalf("unexpected result: %v, %v, loads=%d", got, err, loads)
 			}
+			if got := c.Stats(); got != tc.want {
+				t.Fatalf("stats: %+v, want %+v", got, tc.want)
+			}
 		})
 	}
 }
@@ -164,9 +176,10 @@ func TestCachedCatalogCancellationAndSourceError(t *testing.T) {
 		cancel  bool
 		wantErr error
 		loads   int
+		want    CacheStats
 	}{
-		{name: "parent cancellation during read", cancel: true, wantErr: context.Canceled},
-		{name: "source failure", wantErr: broken, loads: 1},
+		{name: "parent cancellation during read", cancel: true, wantErr: context.Canceled, want: CacheStats{ReadCanceled: 1}},
+		{name: "source failure", wantErr: broken, loads: 1, want: CacheStats{ReadErrors: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -195,6 +208,9 @@ func TestCachedCatalogCancellationAndSourceError(t *testing.T) {
 			got, err := c.List(ctx)
 			if got != nil || !errors.Is(err, tc.wantErr) || loads != tc.loads {
 				t.Fatalf("unexpected result: %v, %v, loads=%d", got, err, loads)
+			}
+			if got := c.Stats(); got != tc.want {
+				t.Fatalf("stats: %+v, want %+v", got, tc.want)
 			}
 		})
 	}
@@ -227,5 +243,50 @@ func TestCachedCatalogTimeouts(t *testing.T) {
 	got, err := c.List(ctx)
 	if err != nil || !reflect.DeepEqual(got, items) || loads != 1 || writes != 1 {
 		t.Fatalf("cache timeout fallback failed: %v, %v, loads=%d writes=%d", got, err, loads, writes)
+	}
+	if got := c.Stats(); got != (CacheStats{ReadErrors: 1, WriteErrors: 1}) {
+		t.Fatalf("unexpected timeout stats: %+v", got)
+	}
+}
+
+func TestCachedCatalogConcurrentStats(t *testing.T) {
+	cache := snapshotCacheStub{
+		get: func(context.Context, string) ([]ranking.Item, bool, error) {
+			return nil, false, nil
+		},
+		put: func(context.Context, string, []ranking.Item, time.Duration) error {
+			return nil
+		},
+	}
+	c, err := NewCachedCatalog(NewMemory(ranking.DemoCatalog()), cache, "catalog:v1:demo", time.Minute, time.Second, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.List(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-canceled request: %v", err)
+	}
+	if got := c.Stats(); got != (CacheStats{}) {
+		t.Fatalf("pre-canceled request changed counters: %+v", got)
+	}
+	const workers = 64
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.List(context.Background()); err != nil {
+				t.Errorf("list: %v", err)
+			}
+			stats := c.Stats()
+			if stats.Writes > stats.Misses {
+				t.Errorf("write recorded before miss: %+v", stats)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := c.Stats(); got != (CacheStats{Misses: workers, Writes: workers}) {
+		t.Fatalf("lost or duplicated outcomes: %+v", got)
 	}
 }
