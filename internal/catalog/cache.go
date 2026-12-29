@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/w4llisz/crypto-recommendation-engine/internal/ranking"
@@ -19,6 +20,7 @@ type SnapshotCache interface {
 
 // CachedCatalog adds optional cache-aside retrieval to a snapshot source.
 // It is not a paged catalog and must not replace unbounded paged traversal.
+// A CachedCatalog must not be copied after first use.
 type CachedCatalog struct {
 	source   ranking.Catalog
 	cache    SnapshotCache
@@ -26,6 +28,9 @@ type CachedCatalog struct {
 	ttl      time.Duration
 	timeout  time.Duration
 	maxItems int
+
+	statsMu sync.Mutex
+	stats   CacheStats
 }
 
 var _ ranking.Catalog = (*CachedCatalog)(nil)
@@ -50,10 +55,26 @@ func (c *CachedCatalog) List(ctx context.Context) ([]ranking.Item, error) {
 	items, hit, err := c.cache.Get(readCtx, c.key)
 	readErr := readCtx.Err()
 	cancelRead()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	parentErr := ctx.Err()
+	validHit := parentErr == nil && err == nil && readErr == nil && hit && c.cacheable(items)
+	c.statsMu.Lock()
+	switch {
+	case parentErr != nil:
+		c.stats.ReadCanceled++
+	case err != nil || readErr != nil:
+		c.stats.ReadErrors++
+	case !hit:
+		c.stats.Misses++
+	case !validHit:
+		c.stats.InvalidHits++
+	default:
+		c.stats.Hits++
 	}
-	if err == nil && readErr == nil && hit && c.cacheable(items) {
+	c.statsMu.Unlock()
+	if parentErr != nil {
+		return nil, parentErr
+	}
+	if validHit {
 		return clone(items), nil
 	}
 
@@ -67,8 +88,20 @@ func (c *CachedCatalog) List(ctx context.Context) ([]ranking.Item, error) {
 	if c.cacheable(items) {
 		writeCtx, cancelWrite := context.WithTimeout(ctx, c.timeout)
 		// A failed cache fill must not hide a successful authoritative read.
-		_ = c.cache.Put(writeCtx, c.key, clone(items), c.ttl)
+		writeErr := c.cache.Put(writeCtx, c.key, clone(items), c.ttl)
+		writeContextErr := writeCtx.Err()
 		cancelWrite()
+		c.statsMu.Lock()
+		if writeErr != nil || writeContextErr != nil {
+			c.stats.WriteErrors++
+		} else {
+			c.stats.Writes++
+		}
+		c.statsMu.Unlock()
+	} else {
+		c.statsMu.Lock()
+		c.stats.WriteSkipped++
+		c.statsMu.Unlock()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
