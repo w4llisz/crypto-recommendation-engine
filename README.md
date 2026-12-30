@@ -301,36 +301,7 @@ The development-only `catalog.RedisSnapshotCache` implements `SnapshotCache` ove
 
 With a trusted, disposable Redis service on loopback, start `REDIS_ADDR=127.0.0.1:6379 go run ./cmd/api`. An unset or empty `REDIS_ADDR` disables caching; nonempty values require a literal loopback endpoint and memory storage (including the default mode). PostgreSQL plus Redis is rejected at startup rather than silently changing the paged ranking path. There is no startup Redis ping: a syntactically valid but unavailable cache falls back to the demo catalog on each request. The versioned key `catalog:v1:demo` caches candidates, not interests, event data or ranked results. Bump its version when the demo fixture or snapshot schema changes. TTL is 30 seconds and each cache operation has a 250 ms budget within the existing two-second recommendation deadline. These defaults are defensive, not benchmark results. The cache is trusted local development infrastructure; other writers can change valid cached results, so never share it with untrusted workloads. No public metrics or production cache configuration is provided.
 
-With a disposable local Redis instance listening on loopback, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisIntegration$' ./internal/catalog`. The integration test uses unique expiring synthetic keys and checks miss, hit, empty hit, expiration and an oversized reply. Go CI runs it with a dedicated Redis service container. No external cache or deployment is required. To exercise the actual HTTP handler composition, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisRuntimeIntegration
-
-```sh
-gofmt -l .
-go vet ./...
-go test -race -cover ./...
-go build ./cmd/api
-```
-
-CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental milestones and acceptance criteria.
-
-## Layout
-
-```text
-frontend/          React feed, TypeScript API client, feed controller and tests
-cmd/api/           HTTP server, timeouts and graceful shutdown
-internal/ranking/  deterministic ranking, repository contract and recommendation service
-internal/catalog/  in-memory and PostgreSQL repository adapters and tests
-internal/events/   synthetic event writer and idempotency tests
-internal/httpapi/  API handlers, request validation and contract tests
-.github/workflows/ CI definition
-```
-
-## Design decisions
-
-- Start as a small modular Go service, not a distributed system. Add dependencies only when a feature requires them.
-- Prefer deterministic, inspectable scoring before introducing machine learning.
-- Keep real user data and credentials out of the demo.
-- Establish correctness and measurable baselines before optimizing or deploying.
- ./cmd/api` against a disposable instance only: this test writes the fixed demo key, proves a valid empty hit is served, waits for expiry, and checks a miss fills Redis with the same ranking as uncached mode. A separate loopback failure test checks that cache transport errors leave the HTTP response unchanged. These tests exercise the handler in process, not a separately launched Redis-enabled API binary.
+With a disposable local Redis instance listening on loopback, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisIntegration$' ./internal/catalog`. The integration test uses unique expiring synthetic keys and checks miss, hit, empty hit, expiration and an oversized reply. Go CI runs it with a dedicated Redis service container. No external cache or deployment is required. To exercise the actual HTTP handler composition, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisRuntimeIntegration$' ./cmd/api` against a disposable instance only: this test writes the fixed demo key, proves a valid empty hit is served, waits for expiry, and checks a miss fills Redis with the same ranking as uncached mode. A separate loopback failure test checks that cache transport errors leave the HTTP response unchanged. These tests exercise the handler in process, not a separately launched Redis-enabled API binary.
 
 ## Verification
 

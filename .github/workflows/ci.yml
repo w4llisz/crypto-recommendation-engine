@@ -110,7 +110,5 @@ jobs:
         env:
           REDIS_TEST_ADDR: 127.0.0.1:${{ job.services.redis.ports[6379] }}
         run: |
-          go test -mod=readonly -race -count=1 -timeout=30s -run '^TestRedisIntegration
- ./internal/catalog
-          go test -mod=readonly -race -count=1 -timeout=30s -run '^TestRedisRuntimeIntegration
- ./cmd/api
+          go test -mod=readonly -race -count=1 -timeout=30s -run '^TestRedisIntegration$' ./internal/catalog
+          go test -mod=readonly -race -count=1 -timeout=30s -run '^TestRedisRuntimeIntegration$' ./cmd/api
