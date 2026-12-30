@@ -14,12 +14,26 @@ import (
 	"github.com/w4llisz/crypto-recommendation-engine/internal/ranking"
 )
 
+// Bump the version when the synthetic demo fixture or snapshot schema changes.
+const demoCacheKey = "catalog:v1:demo"
+
 // newHandler owns the selected storage lifetime. PostgreSQL is explicit opt-in;
 // a failed database startup must never silently fall back to memory.
-func newHandler(ctx context.Context, mode, dsn string, ingest bool) (http.Handler, func(), error) {
+func newHandler(ctx context.Context, mode, dsn, redisAddr string, ingest bool) (http.Handler, func(), error) {
 	switch mode {
 	case "", "memory":
 		items := ranking.DemoCatalog()
+		var reader ranking.Catalog = catalog.NewMemory(items)
+		if redisAddr != "" {
+			cache, err := catalog.NewRedisSnapshotCache(redisAddr)
+			if err != nil {
+				return nil, nil, err
+			}
+			reader, err = catalog.NewCachedCatalog(reader, cache, demoCacheKey, 30*time.Second, 250*time.Millisecond, 1000)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 		var recorder httpapi.EventRecorder
 		if ingest {
 			ids := make([]string, 0, len(items))
@@ -32,8 +46,11 @@ func newHandler(ctx context.Context, mode, dsn string, ingest bool) (http.Handle
 			}
 			recorder = store
 		}
-		return httpapi.NewWithEvents(ranking.NewService(catalog.NewMemory(items)), recorder), func() {}, nil
+		return httpapi.NewWithEvents(ranking.NewService(reader), recorder), func() {}, nil
 	case "postgres":
+		if redisAddr != "" {
+			return nil, nil, errors.New("REDIS_ADDR is supported only in memory mode")
+		}
 		return postgresHandler(ctx, dsn, ingest)
 	default:
 		return nil, nil, errors.New("STORAGE_MODE must be memory or postgres")

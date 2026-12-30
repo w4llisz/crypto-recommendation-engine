@@ -64,7 +64,7 @@ UNION ALL SELECT 'zz-paged-http-test-winner', 'Synthetic winner', ARRAY['paged-h
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, cleanup, err := newHandler(ctx, "postgres", dsn, false)
+	handler, cleanup, err := newHandler(ctx, "postgres", dsn, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,7 @@ func TestPostgresHTTPStorage(t *testing.T) {
 VALUES ($1, 'Synthetic HTTP test item', ARRAY['http-storage-test'], 1, 1)`, item); err != nil {
 		t.Fatal("insert synthetic test item failed")
 	}
-	first, closeFirst, err := newHandler(ctx, "postgres", dsn, true)
+	first, closeFirst, err := newHandler(ctx, "postgres", dsn, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ VALUES ($1, 'Synthetic HTTP test item', ARRAY['http-storage-test'], 1, 1)`, item
 	const event = `{"event_id":"00000000-0000-4000-8000-000000000301","item_id":"go-http-storage-test-item","event_type":"click"}`
 	post(first, "/v1/events", event, http.StatusCreated)
 	closeFirst()
-	second, closeSecond, err := newHandler(ctx, "postgres", dsn, true)
+	second, closeSecond, err := newHandler(ctx, "postgres", dsn, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
