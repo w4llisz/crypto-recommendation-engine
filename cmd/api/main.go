@@ -22,7 +22,7 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	handler, cleanup, err := newHandler(ctx, os.Getenv("STORAGE_MODE"), os.Getenv("DATABASE_URL"), os.Getenv("SYNTHETIC_EVENTS") == "1")
+	handler, cleanup, err := newHandler(ctx, os.Getenv("STORAGE_MODE"), os.Getenv("DATABASE_URL"), os.Getenv("REDIS_ADDR"), os.Getenv("SYNTHETIC_EVENTS") == "1")
 	if err != nil {
 		return err
 	}

@@ -16,7 +16,7 @@ func TestStorageConfiguration(t *testing.T) {
 		{"postgres", "", "DATABASE_URL is required for PostgreSQL storage"},
 		{"postgres", "postgres://%invalid-secret", "invalid PostgreSQL connection configuration"},
 	} {
-		handler, cleanup, err := newHandler(context.Background(), tc.mode, tc.dsn, false)
+		handler, cleanup, err := newHandler(context.Background(), tc.mode, tc.dsn, "", false)
 		if err == nil || err.Error() != tc.want || handler != nil || cleanup != nil {
 			t.Fatal("invalid configuration must fail with a sanitized error and no handler")
 		}
@@ -26,7 +26,7 @@ func TestStorageConfiguration(t *testing.T) {
 func TestMemoryStorage(t *testing.T) {
 	for _, mode := range []string{"", "memory"} {
 		for _, enabled := range []bool{false, true} {
-			handler, cleanup, err := newHandler(context.Background(), mode, "ignored-in-memory-mode", enabled)
+			handler, cleanup, err := newHandler(context.Background(), mode, "ignored-in-memory-mode", "", enabled)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestMemoryStorage(t *testing.T) {
 func TestCanceledPostgresStartup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	handler, cleanup, err := newHandler(ctx, "postgres", "postgres://test@127.0.0.1:1/test?sslmode=disable&connect_timeout=1", true)
+	handler, cleanup, err := newHandler(ctx, "postgres", "postgres://test@127.0.0.1:1/test?sslmode=disable&connect_timeout=1", "", true)
 	if err == nil || err.Error() != "PostgreSQL startup connection check failed" || handler != nil || cleanup != nil {
 		t.Fatal("canceled PostgreSQL startup must fail without a memory fallback")
 	}

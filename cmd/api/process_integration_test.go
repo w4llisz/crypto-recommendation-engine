@@ -100,7 +100,7 @@ func startAPIProcess(t *testing.T, ctx context.Context, binary, dsn string, clie
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, binary)
-	cmd.Env = append(os.Environ(), "STORAGE_MODE=postgres", "DATABASE_URL="+dsn, "SYNTHETIC_EVENTS=1", "HTTP_ADDR=127.0.0.1:0")
+	cmd.Env = append(os.Environ(), "STORAGE_MODE=postgres", "REDIS_ADDR=", "DATABASE_URL="+dsn, "SYNTHETIC_EVENTS=1", "HTTP_ADDR=127.0.0.1:0")
 	cmd.Stderr = logFile
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
