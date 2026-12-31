@@ -22,31 +22,11 @@ const demoCacheKey = "catalog:v1:demo"
 func newHandler(ctx context.Context, mode, dsn, redisAddr string, ingest bool) (http.Handler, func(), error) {
 	switch mode {
 	case "", "memory":
-		items := ranking.DemoCatalog()
-		var reader ranking.Catalog = catalog.NewMemory(items)
-		if redisAddr != "" {
-			cache, err := catalog.NewRedisSnapshotCache(redisAddr)
-			if err != nil {
-				return nil, nil, err
-			}
-			reader, err = catalog.NewCachedCatalog(reader, cache, demoCacheKey, 30*time.Second, 250*time.Millisecond, 1000)
-			if err != nil {
-				return nil, nil, err
-			}
+		handler, _, err := newMemoryHandler(redisAddr, ingest)
+		if err != nil {
+			return nil, nil, err
 		}
-		var recorder httpapi.EventRecorder
-		if ingest {
-			ids := make([]string, 0, len(items))
-			for _, item := range items {
-				ids = append(ids, item.ID)
-			}
-			store, err := events.NewMemory(ids, 10000)
-			if err != nil {
-				return nil, nil, err
-			}
-			recorder = store
-		}
-		return httpapi.NewWithEvents(ranking.NewService(reader), recorder), func() {}, nil
+		return handler, func() {}, nil
 	case "postgres":
 		if redisAddr != "" {
 			return nil, nil, errors.New("REDIS_ADDR is supported only in memory mode")
@@ -55,6 +35,38 @@ func newHandler(ctx context.Context, mode, dsn, redisAddr string, ingest bool) (
 	default:
 		return nil, nil, errors.New("STORAGE_MODE must be memory or postgres")
 	}
+}
+
+// newMemoryHandler returns the optional cache alongside the composed handler
+// so internal diagnostics can inspect the same instance that serves requests.
+func newMemoryHandler(redisAddr string, ingest bool) (http.Handler, *catalog.CachedCatalog, error) {
+	items := ranking.DemoCatalog()
+	var reader ranking.Catalog = catalog.NewMemory(items)
+	var cached *catalog.CachedCatalog
+	if redisAddr != "" {
+		cache, err := catalog.NewRedisSnapshotCache(redisAddr)
+		if err != nil {
+			return nil, nil, err
+		}
+		cached, err = catalog.NewCachedCatalog(reader, cache, demoCacheKey, 30*time.Second, 250*time.Millisecond, 1000)
+		if err != nil {
+			return nil, nil, err
+		}
+		reader = cached
+	}
+	var recorder httpapi.EventRecorder
+	if ingest {
+		ids := make([]string, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		store, err := events.NewMemory(ids, 10000)
+		if err != nil {
+			return nil, nil, err
+		}
+		recorder = store
+	}
+	return httpapi.NewWithEvents(ranking.NewService(reader), recorder), cached, nil
 }
 
 func postgresHandler(ctx context.Context, dsn string, ingest bool) (http.Handler, func(), error) {
