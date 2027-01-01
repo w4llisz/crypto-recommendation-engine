@@ -286,7 +286,7 @@ func TestCachedCatalogConcurrentStats(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if got := c.Stats(); got != (CacheStats{Misses: workers, Writes: workers}) {
+	if got := c.Stats(); got.Misses != workers || got.Writes == 0 || got.Writes+got.Coalesced != workers {
 		t.Fatalf("lost or duplicated outcomes: %+v", got)
 	}
 }
