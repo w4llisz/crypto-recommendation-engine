@@ -29,6 +29,9 @@ type CachedCatalog struct {
 	timeout  time.Duration
 	maxItems int
 
+	fillMu sync.Mutex
+	fill   *snapshotFill
+
 	statsMu sync.Mutex
 	stats   CacheStats
 }
@@ -78,7 +81,73 @@ func (c *CachedCatalog) List(ctx context.Context) ([]ranking.Item, error) {
 		return clone(items), nil
 	}
 
-	items, err = c.source.List(ctx)
+	return c.coalesceFill(ctx)
+}
+
+// snapshotFill is published through done; each waiter receives its own copy.
+type snapshotFill struct {
+	done  chan struct{}
+	items []ranking.Item
+	err   error
+	retry bool
+}
+
+// Coalesce overlapping misses per decorator. The leader uses its own context;
+// if it is canceled, surviving waiters may elect a new leader. No detached
+// work or lock held across I/O is needed.
+func (c *CachedCatalog) coalesceFill(ctx context.Context) ([]ranking.Item, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.fillMu.Lock()
+		if f := c.fill; f != nil {
+			c.statsMu.Lock()
+			c.stats.Coalesced++
+			c.statsMu.Unlock()
+			c.fillMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-f.done:
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if f.retry {
+					continue
+				}
+				if f.err != nil || f.items == nil {
+					return nil, f.err
+				}
+				return clone(f.items), nil
+			}
+		}
+		f := &snapshotFill{done: make(chan struct{}), err: errors.New("catalog fill interrupted")}
+		c.fill = f
+		c.fillMu.Unlock()
+		return c.leadFill(ctx, f)
+	}
+}
+
+func (c *CachedCatalog) leadFill(ctx context.Context, f *snapshotFill) ([]ranking.Item, error) {
+	// Release waiters even if a source panics and the HTTP server recovers.
+	defer func() {
+		c.fillMu.Lock()
+		c.fill = nil
+		close(f.done)
+		c.fillMu.Unlock()
+	}()
+	items, err := c.loadAndFill(ctx)
+	if err == nil && items != nil {
+		f.items = clone(items)
+	}
+	f.err = err
+	f.retry = err != nil && ctx.Err() != nil
+	return items, err
+}
+
+func (c *CachedCatalog) loadAndFill(ctx context.Context) ([]ranking.Item, error) {
+	items, err := c.source.List(ctx)
 	if err != nil {
 		return nil, err
 	}

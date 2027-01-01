@@ -15,6 +15,7 @@ type CacheStats struct {
 	Writes       uint64
 	WriteErrors  uint64
 	WriteSkipped uint64
+	Coalesced    uint64 // Joins of an active fill, including retries after leader cancellation.
 }
 
 // Stats returns a consistent copy of the counters. Source loads and cache
