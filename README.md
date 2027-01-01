@@ -303,38 +303,7 @@ With a trusted, disposable Redis service on loopback, start `REDIS_ADDR=127.0.0.
 
 With a disposable local Redis instance listening on loopback, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisIntegration$' ./internal/catalog`. The integration test uses unique expiring synthetic keys and checks miss, hit, empty hit, expiration and an oversized reply. Go CI runs it with a dedicated Redis service container. No external cache or deployment is required. To exercise the actual HTTP handler composition, run `REDIS_TEST_ADDR=127.0.0.1:6379 go test -race -count=1 -run '^TestRedisRuntimeIntegration$' ./cmd/api` against a disposable instance only: this test writes the fixed demo key, proves a valid empty hit is served, waits for expiry, and checks a miss fills Redis with the same ranking as uncached mode. A separate loopback failure test checks that cache transport errors leave the HTTP response unchanged. These tests exercise the handler in process, not a separately launched Redis-enabled API binary. The Redis handler test also checks the actual decorator counters for the seeded empty hit, then measures one cold request followed by three identical warm requests after expiry. The expected usable hit rate for that four-request synthetic workload is 3/4 (75%), with one successful fill and no read errors; the seeded empty-hit probe is excluded from that denominator. The transport failure test asserts one read error and one write error. Run the Redis handler command above with `-v` to see the measured counters in the test log. This is a reproducible correctness check, not a load test, a latency benchmark or a representative production hit rate. No HTTP metrics endpoint is introduced.
 
-Overlapping cache misses or read failures now share one in-flight source load and cache fill per decorator instance. Each waiter can cancel independently; if the leader is canceled, surviving waiters can elect a new leader using their own context. Source errors are shared only within the active flight, and returned snapshots are copied for each waiter. The `Coalesced` counter records joins (including retries), not cache hits. Reads that arrive after a flight completes may still trigger a new fill. This is process-local coalescing, not a distributed lock or a concurrency limit; source cancellation remains cooperative. Run `go test -race -count=20 -run '^TestCachedCatalog(CoalescedFill|CanceledLeader)
-
-## Verification
-
-```sh
-gofmt -l .
-go vet ./...
-go test -race -cover ./...
-go build ./cmd/api
-```
-
-CI runs the same checks. See [roadmap](docs/roadmap.md) for incremental milestones and acceptance criteria.
-
-## Layout
-
-```text
-frontend/          React feed, TypeScript API client, feed controller and tests
-cmd/api/           HTTP server, timeouts and graceful shutdown
-internal/ranking/  deterministic ranking, repository contract and recommendation service
-internal/catalog/  in-memory and PostgreSQL repository adapters and tests
-internal/events/   synthetic event writer and idempotency tests
-internal/httpapi/  API handlers, request validation and contract tests
-.github/workflows/ CI definition
-```
-
-## Design decisions
-
-- Start as a small modular Go service, not a distributed system. Add dependencies only when a feature requires them.
-- Prefer deterministic, inspectable scoring before introducing machine learning.
-- Keep real user data and credentials out of the demo.
-- Establish correctness and measurable baselines before optimizing or deploying.
- ./internal/catalog` for the gated synthetic concurrency regressions.
+Overlapping cache misses or read failures now share one in-flight source load and cache fill per decorator instance. Each waiter can cancel independently; if the leader is canceled, surviving waiters can elect a new leader using their own context. Source errors are shared only within the active flight, and returned snapshots are copied for each waiter. The `Coalesced` counter records joins (including retries), not cache hits. Reads that arrive after a flight completes may still trigger a new fill. This is process-local coalescing, not a distributed lock or a concurrency limit; source cancellation remains cooperative. Run `go test -race -count=20 -run TestCachedCatalog ./internal/catalog` for the gated synthetic concurrency regressions.
 
 ## Verification
 
