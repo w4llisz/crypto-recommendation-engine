@@ -305,6 +305,14 @@ With a disposable local Redis instance listening on loopback, run `REDIS_TEST_AD
 
 Overlapping cache misses or read failures now share one in-flight source load and cache fill per decorator instance. Each waiter can cancel independently; if the leader is canceled, surviving waiters can elect a new leader using their own context. Source errors are shared only within the active flight, and returned snapshots are copied for each waiter. The `Coalesced` counter records joins (including retries), not cache hits. Reads that arrive after a flight completes may still trigger a new fill. This is process-local coalescing, not a distributed lock or a concurrency limit; source cancellation remains cooperative. Run `go test -race -count=20 -run TestCachedCatalog ./internal/catalog` for the gated synthetic concurrency regressions.
 
+### Exact indexed candidate retrieval (offline)
+
+The pure ranking package exposes `NewIndexed(items)` and `IndexedEngine.Recommend(interests, limit)` for an immutable catalog snapshot. Construction validates and normalizes items using the full ranker, builds tag postings, and precomputes both cold-start order and personalized zero-overlap order. For a personalized top-K query, retrieve the union of all matching postings and the first K zero-overlap baseline items, then score and sort the union using the existing scorer and tie-break. This is exact, not an approximate top-K: an excluded item has zero overlap and at least K included baseline items already outrank it, and their interest boosts cannot decrease their scores. Cold-start queries copy a precomputed prefix.
+
+For a sparse query, the number of scored candidates is at most K plus the number of distinct matching items (bounded by catalog size); a common tag can still require scoring the full catalog. Construction requires a complete validated snapshot, postings proportional to distinct item-tag pairs, and two sorted orders. Rebuild the index when the snapshot changes; it is safe for concurrent reads and does not share mutable response slices. The deterministic tests compare complete results with full sorting for 1,204 synthetic items, including sparse, common, unknown and normalized tags, ties, cold start and large limits. A sparse single-tag top-10 fixture scores at most 49 candidates. These are candidate-count and correctness assertions, not measured latency, throughput or database index performance.
+
+Run `go test -race -count=10 -run TestIndexedRanking ./internal/ranking`. The index is an offline building block; the HTTP service, Redis snapshot path and PostgreSQL paged ranking are unchanged. Runtime reuse requires an explicit refresh and resource-budget policy.
+
 ## Verification
 
 ```sh
